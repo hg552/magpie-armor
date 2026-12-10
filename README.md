@@ -107,6 +107,19 @@ Armor keeps no telemetry. The API key is held by Magpie's sign-in store. The opt
 
 MIT. See [LICENSE](./LICENSE).
 
+
+## Releasing
+
+Every published version goes out from CI, never from a laptop. Create a GitHub release whose tag matches `package.json` — `v0.1.2` for `"version": "0.1.2"` — and [`publish.yml`](./.github/workflows/publish.yml) tests the package and publishes it with provenance.
+
+The workflow authenticates with npm trusted publishing (OIDC) rather than a stored token, so there is no `NPM_TOKEN` secret to leak or rotate. npm trusts one repository and one workflow filename; renaming [`publish.yml`](./.github/workflows/publish.yml) means updating the entry under npm → this package → Settings → Trusted Publishers, or the publish step fails.
+
+```sh
+npm version patch
+git push --follow-tags
+gh release create v0.1.2 --generate-notes
+```
+
 ---
 
 ## 简体中文
@@ -215,3 +228,15 @@ Armor 不做任何遥测。API key 由 Magpie 的登录存储保管。可选的 
 ### 许可
 
 MIT，见 [LICENSE](./LICENSE)。
+
+### 发布
+
+每一个对外版本都由 CI 发布，不再从本机发。建一个 tag 与 `package.json` 版本一致的 GitHub release（`"version": "0.1.2"` 对应 `v0.1.2`），[`publish.yml`](./.github/workflows/publish.yml) 就会跑测试并以 provenance 发布。
+
+workflow 用 npm trusted publishing（OIDC）鉴权，不保存任何 token，因此没有 `NPM_TOKEN` 需要防泄漏或轮换。npm 只信任一个仓库加一个 workflow 文件名；改名 [`publish.yml`](./.github/workflows/publish.yml) 就必须同步更新 npm → 该包 → Settings → Trusted Publishers 里的条目，否则发布会失败。
+
+```sh
+npm version patch
+git push --follow-tags
+gh release create v0.1.2 --generate-notes
+```
