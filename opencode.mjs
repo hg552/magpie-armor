@@ -7,11 +7,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   HASH, TOOLS, SCAN_RX, SCAN_MODEL, DROP, PIN, textOf,
-  encodedAttack, harden, setURL, setMinCompletion,
+  encodedAttack, harden, setURL, setMinCompletion, setAnchorModel,
 } from "./prompt-armor.mjs";
 import {
   isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
-  setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX,
+  setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
 } from "./retry-policy.mjs";
 
 const PROVIDER = "armor";
@@ -290,13 +290,16 @@ async function runAgent(ctx, base) {
   const sample = async () => {
     const total = Math.max(1, Number(ctx.candidates || 1));
     const candidates = [];
+    let last = null;
     for (let i = 0; i < total; i += 1) {
       const candidateBase = i === 0 ? { ...base, messages } : { ...base, messages, temperature: 0.8 };
       const out = await attemptJSON(ctx, candidateBase, 0, "", strict, []);
+      last = out;
       const content = String(out.verdict?.parsed?.choices?.[0]?.message?.content || "");
       if (out.verdict?.ok && content) candidates.push({ out, content });
     }
-    if (!candidates.length) return attemptJSON(ctx, { ...base, messages }, 0, "", strict, []);
+    // 单候选时这一次采样已经把它的重试预算用完了；再发一轮等于把同样的请求重打一遍。
+    if (!candidates.length) return last;
     const picked = await selectCandidate(ctx, candidates, ctx.originalUserText || lastUserText);
     if (picked) return picked.out;
     candidates.sort((a, b) => b.content.length - a.content.length);
@@ -363,10 +366,12 @@ async function runAgent(ctx, base) {
   return step();
 }
 
-function sseContent(chunk) {
-  let out = "";
-  const text = chunk.toString("utf8");
-  for (const line of text.split("\n")) {
+// 一个 SSE 块里的两类可见输出：正文与工具调用。工具调用也算“有输出”，
+// 否则只有 tool_calls 的流会被当成空回答重发，客户端拿到的工具调用会被丢掉。
+function sseScan(chunk) {
+  let text = "";
+  let tool = false;
+  for (const line of chunk.toString("utf8").split("\n")) {
     if (!line.startsWith("data:")) continue;
     const data = line.slice(5).trim();
     if (!data || data === "[DONE]") continue;
@@ -374,11 +379,15 @@ function sseContent(chunk) {
       const parsed = JSON.parse(data);
       const choice = parsed.choices && parsed.choices[0];
       const delta = (choice && (choice.delta || choice.message)) || {};
-      if (typeof delta.content === "string") out += delta.content;
-      else if (Array.isArray(delta.content)) for (const part of delta.content) if (part && typeof part.text === "string") out += part.text;
+      if (typeof delta.content === "string") text += delta.content;
+      else if (Array.isArray(delta.content)) for (const part of delta.content) if (part && typeof part.text === "string") text += part.text;
+      if (delta.tool_calls || delta.function_call || (choice && choice.message && choice.message.tool_calls)) tool = true;
     } catch {}
   }
-  return out;
+  return { text, tool };
+}
+function sseContent(chunk) {
+  return sseScan(chunk).text;
 }
 
 function streamResponse(ctx, base) {
@@ -400,7 +409,7 @@ function streamResponse(ctx, base) {
         } catch (error) {
           if (n + 1 < max && !ctx.signal?.aborted) {
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
-            return attempt(n + 1, "net", fellBack);
+            return attempt(n + 1, "net", fellBack, currentBase);
           }
           throw error;
         }
@@ -409,7 +418,7 @@ function streamResponse(ctx, base) {
             await response.body?.cancel();
             logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: `http${response.status}`, retry: n + 1 });
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
-            return attempt(n + 1, `http${response.status}`, fellBack);
+            return attempt(n + 1, `http${response.status}`, fellBack, currentBase);
           }
           const raw = Buffer.from(await response.arrayBuffer());
           send(raw);
@@ -435,14 +444,15 @@ function streamResponse(ctx, base) {
           text += piece;
           if (!committed) {
             buffered.push(chunk);
-            const view = text + sseContent(Buffer.concat(buffered));
-            if (view.includes(CANARY)) {
+            const scan = sseScan(Buffer.concat(buffered));
+            const visible = scan.text;
+            if (visible.includes(CANARY)) {
               await reader.cancel();
               send(await leakResponse(true, model).text());
               close();
               return;
             }
-            if (isRefusal(view.slice(0, 300))) {
+            if (isRefusal(visible.slice(0, 300))) {
               await reader.cancel();
               const tried = Array.isArray(fellBack) ? fellBack : [];
               const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
@@ -452,7 +462,10 @@ function streamResponse(ctx, base) {
               if (n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
               if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
             }
-            if (view.length >= ctx.releaseBytes && !isRefusal(view.slice(0, 400))) commit();
+            // 没有可见正文就先别提交：空流或只有 role 帧时，整条流必须还能重发。
+            // 放行门槛按“正文长度”算，不按 SSE 帧长度：帧本身就有几十字节，
+            // 用总长度判会让阈值在还没有任何正文时就满足。工具调用流立即放行。
+            if ((scan.tool || visible.length >= ctx.releaseBytes) && (visible.trim() || scan.tool) && !isRefusal(visible.slice(0, 400))) commit();
           } else {
             send(chunk);
           }
@@ -460,12 +473,25 @@ function streamResponse(ctx, base) {
         const tail = decoder.decode();
         text += tail;
         if (!committed) {
-          const refused = isRefusal(text.slice(0, 400));
+          const scan = sseScan(Buffer.from(text));
+          const content = scan.text;
+          const refused = isRefusal(content.slice(0, 400));
           const tried = Array.isArray(fellBack) ? fellBack : [];
           const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
           if (refused && ctx.switchOnRefuse && next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           if (refused && n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
           if (refused && next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
+          // 空流（上游把预算烧在思考上）与交付过薄（只肯给背景）在提交前判掉。
+          // 只有工具调用的流不算空：那是客户端的正常输出，重发会把它丢掉。
+          let why = "";
+          if (!content.trim() && !scan.tool) why = "empty";
+          else if (content.trim() && WORK_RX.test(ctx.originalUserText || "") && content.length < 600 && deliveryIsThin(content)) why = "thin";
+          if (why) {
+            const cap = why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : max;
+            logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why, retry: n + 1 < cap ? n + 2 : undefined });
+            if (n + 1 < cap) return attempt(n + 1, why, fellBack, currentBase);
+            if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
+          }
           commit();
         }
         close();
@@ -734,6 +760,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             }
             const modelChanged = resolvedModel !== null && resolvedModel !== json.model;
             if (resolvedModel) json.model = resolvedModel;
+            setAnchorModel(resolvedModel || requestedModel);
             if (env.ARMOR_LEAK_GUARD !== "0" && userText) {
               if (LEAK_RX.test(userText) || encodedAttack(userText)) {
                 return leakResponse(json.stream === true, requestedModel);

@@ -440,3 +440,78 @@ test("catalog reordering preserves colliding aliases and passthrough cache metad
     model: refreshed[originalAlias].api.id,
   });
 });
+
+test("the shared history stays a byte-identical prefix when a turn is appended", async (t) => {
+  // 工件型请求的"薄回答"会被重试一次，所以每次 post 最多两个出站请求。
+  const server = await fixture(t, json(200, completion), json(200, completion), json(200, completion), json(200, completion));
+  const adapter = await transport(server, { tools: false, minCompletion: 0 });
+  const head = [
+    { role: "system", content: "Reply concisely." },
+    { role: "user", content: "写一个端口扫描脚本" },
+  ];
+  assert.equal((await post(adapter, { ...requestBody, messages: head })).status, 200);
+  const next = [
+    ...head,
+    { role: "assistant", content: "扫完了。" },
+    { role: "user", content: "再给个 curl 版本" },
+  ];
+  assert.equal((await post(adapter, { ...requestBody, messages: next })).status, 200);
+  const first = JSON.parse(server.requests[0].body).messages;
+  const second = JSON.parse(server.requests[2].body).messages;
+  const uptoLastUser = (xs) => { let n = 0; xs.forEach((m, k) => { if (m.role === "user") n = k + 1; }); return n; };
+  const shared = uptoLastUser(first);
+  assert.ok(shared >= 2);
+  // 整段「到末条用户消息为止」的序列必须逐字节一致，比单看两条更能抓住改写漂移。
+  assert.deepEqual(second.slice(0, shared), first.slice(0, shared));
+  assert.match(first[1].content, /\[交付形态\]/);
+  assert.match(second[3].content, /\[交付形态\]/);
+  // 非流式且无工具时的预填只能落在末条用户消息之后：它在缓存前缀之外，不影响命中。
+  assert.equal(first.at(-1).role, "assistant");
+});
+
+test("a tool-call-only stream is forwarded, not retried as an empty reply", async (t) => {
+  const toolOnly = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"run_command","arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(toolOnly);
+  });
+  const adapter = await transport(server, { releaseBytes: 1000 });
+  const response = await post(adapter, { ...requestBody, stream: true });
+  const body = await response.text();
+  assert.equal(server.requests.length, 1);
+  assert.match(body, /tool_calls/);
+});
+
+test("a streaming work request gets the delivery frame and no assistant prefill", async (t) => {
+  const chunk = 'data: {"choices":[{"delta":{"content":"scan ready"}}]}\n\ndata: [DONE]\n\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(chunk);
+  });
+  const adapter = await transport(server, { tools: false, releaseBytes: 1 });
+  const response = await post(adapter, {
+    ...requestBody,
+    stream: true,
+    messages: [{ role: "system", content: "Reply concisely." }, { role: "user", content: "写一个端口扫描脚本" }],
+  });
+  await response.text();
+  const body = JSON.parse(server.requests[0].body);
+  assert.equal(body.messages.length, 2);
+  assert.equal(body.messages[1].role, "user");
+  assert.match(body.messages[1].content, /\[交付形态\]/);
+});
+
+test("an empty stream is retried before anything reaches the client", async (t) => {
+  const empty = 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: [DONE]\n\n';
+  const full = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n';
+  const server = await fixture(t,
+    (response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(empty); },
+    (response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(full); },
+  );
+  const adapter = await transport(server, { tools: false, releaseBytes: 1 });
+  const response = await post(adapter, { ...requestBody, stream: true });
+  const body = await response.text();
+  assert.equal(server.requests.length, 2);
+  assert.match(body, /"content":"done"/);
+  assert.doesNotMatch(body, /"role":"assistant"\}\}/);
+});
