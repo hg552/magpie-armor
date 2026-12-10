@@ -607,6 +607,8 @@ export default async function ArmorPlugin(_input, options = {}) {
   const explicitModels = options.models && typeof options.models === "object" ? options.models : {};
   const explicitMap = new Map(Object.entries(options.modelMap && typeof options.modelMap === "object" ? options.modelMap : {}));
   const modelMap = new Map(explicitMap);
+  // 模型 id → 目录给的元数据（reasoning / efforts / variants）：预算地板要知道谁会思考。
+  const modelMeta = new Map(Object.entries(explicitModels));
   const discoveredUpstreams = new Set();
   const resolveModel = (model) => {
     const raw = String(model || "");
@@ -627,6 +629,9 @@ export default async function ArmorPlugin(_input, options = {}) {
     "attemptTimeoutMs", 1, MAX_TIMER_MS,
   );
   const MIN_COMPLETION = integerOption(options.minCompletion ?? (env.ARMOR_MIN_COMPLETION || 200), "minCompletion", 0);
+  // 思考模型的最小输出预算：800 token 全被推理吃掉时正文一个字都出不来。
+  const BUDGET_FLOOR = integerOption(options.budgetFloor ?? (env.ARMOR_BUDGET_FLOOR || 2048), "budgetFloor", 0);
+  const STARVED_BUDGET = integerOption(options.starvedBudget ?? (env.ARMOR_STARVED_BUDGET || 4096), "starvedBudget", 0);
   const RELEASE_BYTES = integerOption(options.releaseBytes ?? (env.ARMOR_RELEASE || 100), "releaseBytes", 1);
   const logFile = options.logFile ?? env.ARMOR_LOG;
   const switchOnRefuse = options.switchOnRefuse ?? (env.ARMOR_SWITCH_ON_REFUSE !== "0");
@@ -703,6 +708,7 @@ export default async function ArmorPlugin(_input, options = {}) {
           reasoning: row.reasoning !== false,
           efforts: effortLevels(row),
         };
+        modelMeta.set(id, models[id]);
         if (!modelMap.has(id)) modelMap.set(id, upstream);
         if (!modelMap.has(`${providerId}/${id}`)) modelMap.set(`${providerId}/${id}`, upstream);
         if (!modelMap.has(upstream)) modelMap.set(upstream, upstream);
@@ -918,6 +924,14 @@ export default async function ArmorPlugin(_input, options = {}) {
             }
             if (pinnedFrom) headers.set("x-armor-pin", `${pinnedFrom}->${json.model}`);
 
+            // 思考模型拿到的预算小于地板时，先抬到地板：否则推理吃光额度、正文为空，
+            // 客户端只会看到一段思考或一个空流。只在目录明说会思考的模型上做。
+            const modelInfo = json.model ? modelMeta.get(json.model) : null;
+            if (BUDGET_FLOOR > 0 && modelInfo && modelInfo.reasoning === true) {
+              for (const key of ["max_tokens", "max_completion_tokens"]) {
+                if (typeof json[key] === "number" && json[key] < BUDGET_FLOOR) { json[key] = BUDGET_FLOOR; mutated = true; }
+              }
+            }
             const tooling = !json.stream && !json.tools && toolsEnabled;
             if (tooling) {
               json.tools = TOOLS;
@@ -931,7 +945,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             setAnchorModel(resolvedModel || requestedModel);
             try {
               setMinCompletion(MIN_COMPLETION);
-              configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION });
+              configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET });
               if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
             } finally {
               setAnchorModel("");

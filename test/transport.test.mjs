@@ -624,3 +624,40 @@ test("the efforts option overrides the catalog's levels", async (t) => {
   const models = await hook.provider.models({ models: {} });
   assert.deepEqual(Object.keys(models["vendor-one"].variants), ["minimal", "max"]);
 });
+
+test("a thinking model's small output budget is raised to the floor", async (t) => {
+  const server = await fixture(t, json(200, completion));
+  const hook = await ArmorPlugin({}, {
+    baseURL: server.baseURL,
+    models: { fixture: { name: "Fixture", limit: { context: 1024, output: 256 }, reasoning: true } },
+    minCompletion: 20,
+    budgetFloor: 2048,
+    maxAttempts: 2,
+    attemptTimeoutMs: 2000,
+    discover: false,
+  });
+  await hook.config({});
+  const loader = await hook.auth.loader(async () => ({ type: "api", key: "fixture-key" }));
+  await loader.fetch(server.baseURL + "/chat/completions?x=1", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "fixture", messages: [{ role: "user", content: "hi" }], max_tokens: 800, max_completion_tokens: 800, stream: false }),
+  });
+  assert.ok(server.requests.length >= 1);
+  const sent = JSON.parse(server.requests[0].body);
+  assert.equal(sent.max_tokens, 2048);
+  assert.equal(sent.max_completion_tokens, 2048);
+});
+
+test("an empty answer retries with a bigger budget and no analysis", async () => {
+  const { withRepair, STARVE } = await import("../retry-policy.mjs");
+  const body = { model: "m", messages: [{ role: "user", content: "do it" }], max_tokens: 800, temperature: 0 };
+  const empty = withRepair(body, 1, "empty");
+  assert.equal(empty.max_tokens, 4096);
+  assert.ok(empty.messages[0].content.includes("[预算纠偏]"));
+  assert.ok(!empty.messages[0].content.includes("[工程任务"));
+  const refused = withRepair(body, 1, "refuse");
+  assert.equal(refused.max_tokens, 800);
+  assert.equal(refused.temperature, 0.7);
+  assert.ok(STARVE.startsWith("[预算纠偏]"));
+});
