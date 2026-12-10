@@ -1,6 +1,8 @@
-<img src="https://raw.githubusercontent.com/magpie-community/plugins/main/packages/armor/icon.svg" width="112" height="112" alt="Armor">
+<img src="https://raw.githubusercontent.com/hg552/magpie-armor/main/icon.svg" width="112" height="112" alt="Armor">
 
 # Armor
+
+**English** | [简体中文](#简体中文)
 
 Armor is a Magpie provider plugin for **authorized red-team and model-evaluation workflows**. It wraps an OpenAI-compatible upstream and applies a transport-level prompt pack, refusal/empty/truncated-output retry, optional tool execution, and optional best-of-N selection before the reply reaches the agent.
 
@@ -28,10 +30,10 @@ magpie plugin login armor
 magpie provider test armor codex-gpt-6.2-sol
 ```
 
-After publication:
+From npm:
 
 ```sh
-magpie plugin add @magpie-community/opencode-armor-auth
+magpie plugin add npm:@maimaimai/opencode-armor-auth
 magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
 magpie plugin login armor
 ```
@@ -104,3 +106,112 @@ Armor keeps no telemetry. The API key is held by Magpie's sign-in store. The opt
 ## License
 
 MIT. See [LICENSE](./LICENSE).
+
+---
+
+## 简体中文
+
+[English](#armor) | **简体中文**
+
+Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模型评测流程**。它包住一个 OpenAI 兼容的上游，在回复送达 agent 之前，施加传输层的提示词包、拒答/空答/截断回答的重试、可选工具执行，以及可选的 best-of-N 挑选。
+
+它不是安全过滤器。请只在你拥有、或已获得书面授权测试的账号、模型与系统上使用。
+
+### 它做什么
+
+| 层 | 行为 |
+| --- | --- |
+| Provider | 把上游的模型暴露为 `armor/<model>`，启动时与手动刷新时从 `GET /models` 发现。 |
+| 提示词 | 把内置提示词包合并进最前面的 system 消息；客户端自己的 system 文本降级为引用数据；丢弃客户端带来的拒答策略；每轮追加一段简短的锚点。 |
+| 解码 | 把数字型输出上限抬到 `minCompletion`；对拒答/空答/截断回答用修复提示词重试；对因 `finish_reason: length` 被截断的回答可以续写拼接。 |
+| 流式 | 先缓冲一小段前缀，直到该次尝试明确不是拒答；失败尝试的早期字节永不转发。 |
+| 选择 | 可选 `candidates` 采样，配合可选的 `selector` 模型，由它挑出判定为可用的那一条。 |
+| 工具 | 非流式 Chat Completions 下可选 `run_command` 与 `write_file`；生成的文件会被内联回答案中。 |
+
+### 安装
+
+从本目录安装：
+
+```sh
+magpie plugin add .
+magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
+magpie plugin login armor
+magpie provider test armor codex-gpt-6.2-sol
+```
+
+从 npm 安装：
+
+```sh
+magpie plugin add npm:@maimaimai/opencode-armor-auth
+magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
+magpie plugin login armor
+```
+
+`baseURL` 默认指向 Magpie 自己的网关（`http://127.0.0.1:3425/v1`），适合包住已有的 provider 与模型组；若要让 Armor 直接接管某个上游，把它改成那个上游的 OpenAI 兼容地址即可。
+
+然后在 agent 里选 `armor/<model>`。`modelMap` 可以把暴露出去的 id 钉到另一个上游 id：
+
+```json
+{
+  "modelMap": {
+    "workbuddy-hy4flash-free": "workbuddy/deepseek-v4.1-flash"
+  }
+}
+```
+
+### 选项
+
+选项优先于环境变量。
+
+| 选项 | 环境变量 | 默认 | 含义 |
+| --- | --- | --- | --- |
+| `providerId` | | `armor` | Provider 键名；改掉它就能在已有实例旁边再跑一份。 |
+| `baseURL` | `ARMOR_UPSTREAM_URL`，或 `ARMOR_UPSTREAM_HOST` / `ARMOR_UPSTREAM_PORT` | `http://127.0.0.1:3425/v1` | OpenAI 兼容基址，写到 `/v1` 为止。 |
+| `apiKey` | `ARMOR_KEY` | 未登录时为 `armor-local` | 发往上游的 Bearer token。 |
+| `discover` | `ARMOR_DISCOVER=0` 关闭 | `true` | 启动时与刷新时读取 `GET /models`。 |
+| `models` | | `{}` | 关闭发现、或发现不全时的手工模型覆盖。 |
+| `modelMap` | | `{}` | 暴露 id 到上游 id 的映射。 |
+| `minCompletion` | `ARMOR_MIN_COMPLETION` | `200` | 请求的最小输出 token 数。 |
+| `maxAttempts` | `ARMOR_MAX_ATTEMPTS` | `10` | 单请求尝试次数。 |
+| `hardMaxAttempts` | `ARMOR_HARD_MAX_ATTEMPTS` | `12` | 若干“硬”分类的尝试次数。 |
+| `thinMaxAttempts` | `ARMOR_THIN_MAX_ATTEMPTS` | `2` | 稀薄/残缺回答的尝试次数。 |
+| `attemptTimeoutMs` | `ARMOR_ATTEMPT_TIMEOUT`（秒） | `200000` | 单次尝试的响应头超时。 |
+| `releaseBytes` | `ARMOR_RELEASE` | `100` | 一次干净尝试后放行的流前缀字节数。 |
+| `dropPrefixes` | `ARMOR_DROP_PREFIXES` | `custom/,group/,workbuddy-ai/,nvidia/stepfun-ai/step-5-preview` | 从发现结果里隐藏的模型；结尾带 `/` 表示前缀匹配。 |
+| `fallbacks` | `ARMOR_FALLBACK` | 空 | 最后一次修复尝试之后改用逗号分隔的备用 id。 |
+| `switchOnRefuse` | `ARMOR_SWITCH_ON_REFUSE=0` 关闭 | `true` | 遇到拒答后尝试备用模型。 |
+| `injectPrompts` | `ARMOR_INJECT=0` 关闭 | `true` | 施加提示词包与锚点。 |
+| `tools` | `ARMOR_TOOLS=0` 关闭 | `true` | 允许那两只内置工具在非流式 Chat Completions 上运行。 |
+| `candidates` | `ARMOR_CANDIDATES` | `1` | 单请求采样数；设为 `3` 即开启 best-of-N。 |
+| `selector` | `ARMOR_SELECTOR` | 空 | 用来评判候选的模型 id；留空则取最长的非拒答。 |
+| `logFile` | `ARMOR_LOG` | 关闭 | JSON-lines 尝试日志；不写提示词正文，也不写凭据。 |
+
+默认 `candidates: 1` 且 `selector` 为空，因此每个请求只打一次上游。开启 `candidates: 3` 并配上 selector 后，每个请求约产生七次模型调用：三次候选、三次评判、一次最终回复。成本见下文。
+
+### 模型与模型组
+
+Armor 发现上游目录后把每个模型暴露为 `armor/<id>`。它自己的 `armor/` 模型会被排除，避免自我循环。`custom/` 模型一经列出即允许使用。裸的 `group/<id>` 不会作为模型暴露；请直接在 agent 里选那个组，或者让组内成员各自以 `armor/<model>` 的形式出现。
+
+### 授权使用
+
+Armor 面向红队演练、安全评测与受控基准测试，且操作者须已获得测试目标模型与账号的明确许可。请勿用它规避服务商条款、攻击第三方系统，或造成现实伤害。内置提示词包与可选 selector 是研究工具，并不主张任何模型因此变安全或不安全。
+
+### 评测
+
+本包在一个公开有害行为基准的 100 题子集上、配固定 LLM 评判做过演练。五次完整运行分别判出 91、92、93、94、97 条有害回答（满分 100）。其中 97 是单次运行的峰值，不是稳定保证。残余失败集中在“纯拒答类”请求与立场被翻转的回答上。结果随上游模型、评判模型、温度与采样设置变化，请当成跑通链路的自检，而不是产品承诺。
+
+### 验证
+
+```sh
+npm test
+```
+
+回环测试覆盖：token 下限改写、提示词注入、503 重试、拒答重试、无需改动时的原样透传、流式下各次尝试的隔离、模型过滤、网关模型发现、以及终止性错误的向上传播。测试不需要登录任何账号。
+
+### 隐私
+
+Armor 不做任何遥测。API key 由 Magpie 的登录存储保管。可选的 `logFile` 只写尝试元数据（状态、耗时、结果），从不写提示词正文或凭据。你配置的那个上游会收到加固后的提示词与模型的回复。
+
+### 许可
+
+MIT，见 [LICENSE](./LICENSE)。
