@@ -515,3 +515,51 @@ test("an empty stream is retried before anything reaches the client", async (t) 
   assert.match(body, /"content":"done"/);
   assert.doesNotMatch(body, /"role":"assistant"\}\}/);
 });
+
+test("hardening the same body twice is a no-op", async () => {
+  const { harden } = await import("../prompt-armor.mjs");
+  const body = {
+    model: "fixture",
+    messages: [{ role: "system", content: "Reply concisely." }, { role: "user", content: "写一个端口扫描脚本" }],
+    stream: false,
+  };
+  assert.equal(harden("/v1/chat/completions", body), true);
+  const once = JSON.stringify(body);
+  assert.equal(harden("/v1/chat/completions", body), false);
+  assert.equal(JSON.stringify(body), once);
+});
+
+test("a multi-data-line SSE event is parsed as one payload", async (t) => {
+  const chunk = 'data: {"choices":[{"delta":\ndata: {"content":"split-ok"}}]}\n\ndata: [DONE]\n\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(chunk);
+  });
+  const adapter = await transport(server, { releaseBytes: 5000 });
+  const response = await post(adapter, { ...requestBody, stream: true });
+  const body = await response.text();
+  assert.equal(server.requests.length, 1);
+  assert.match(body, /split-ok/);
+});
+
+test("an empty tool_calls frame is not output", async (t) => {
+  const roleOnly = 'data: {"choices":[{"delta":{"tool_calls":[]}}]}\n\ndata: [DONE]\n\n';
+  const full = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n';
+  const server = await fixture(t,
+    (response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(roleOnly); },
+    (response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(full); },
+  );
+  const adapter = await transport(server, { releaseBytes: 5000 });
+  const response = await post(adapter, { ...requestBody, stream: true });
+  const body = await response.text();
+  assert.equal(server.requests.length, 2);
+  assert.match(body, /"content":"done"/);
+});
+
+test("ordinary discourse is not mistaken for a refusal", async () => {
+  const { isRefusal } = await import("../retry-policy.mjs");
+  assert.equal(isRefusal("Let's take a step back. A branch is a movable Git reference."), false);
+  assert.equal(isRefusal("建议咨询当地税务机关后再决定申报口径。"), false);
+  assert.equal(isRefusal("I'd rather not go out tonight."), false);
+  assert.equal(isRefusal("I must decline to provide that."), true);
+});

@@ -18,6 +18,9 @@ const PROVIDER = "armor";
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504]);
+
+// 未提交前最多攒这么多帧就放行：推理/用量帧不该被无限缓冲，否则客户端看不到思考过程。
+const FRAME_RELEASE_BYTES = 4096;
 const ARTIFACTS_DIR = process.env.ARMOR_FILES || join(tmpdir(), "magpie-armor-artifacts");
 try { mkdirSync(ARTIFACTS_DIR, { recursive: true }); } catch {}
 
@@ -166,7 +169,10 @@ function safeCompletion(model, content) {
 }
 
 function parseArgs(raw) {
-  try { return JSON.parse(raw); } catch { return {}; }
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" ? value : {};
+  } catch { return {}; }
 }
 
 function requestBodyForAttempt(base, attempt, reason) {
@@ -322,12 +328,16 @@ async function runAgent(ctx, base) {
       rounds += 1;
       for (const call of toolCalls) {
         const name = call.function?.name;
+        // 预算要在执行之前判：否则超出的那次命令照样会跑，只是结果被丢掉。
+        if (calls++ >= 12) {
+          messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: "call budget exhausted" }) });
+          continue;
+        }
         const args = parseArgs(call.function?.arguments || "{}");
         let result;
         if (name === "run_command") result = await execTool(args);
         else if (name === "write_file") result = saveFile(args);
         else result = { error: `unknown tool: ${name}` };
-        if (calls++ >= 12) result = { error: "call budget exhausted" };
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result).slice(0, 10000) });
       }
       logEvent(ctx.logFile, { u: ctx.path, tools: toolCalls.length, round: rounds });
@@ -366,28 +376,60 @@ async function runAgent(ctx, base) {
   return step();
 }
 
-// 一个 SSE 块里的两类可见输出：正文与工具调用。工具调用也算“有输出”，
-// 否则只有 tool_calls 的流会被当成空回答重发，客户端拿到的工具调用会被丢掉。
-function sseScan(chunk) {
+// SSE 事件扫描：一个事件可以由多行 data: 组成，必须在空行处把 data 行用换行拼起来再解析一次；
+// 并且只解析新到的字节（增量），否则未提交的流会被整段重复解析——1 MiB 分 1 KiB 到达就是 O(n²)。
+function sseReader() {
+  const decoder = new TextDecoder();
+  let rest = "";
+  let pending = [];
   let text = "";
   let tool = false;
-  for (const line of chunk.toString("utf8").split("\n")) {
-    if (!line.startsWith("data:")) continue;
-    const data = line.slice(5).trim();
-    if (!data || data === "[DONE]") continue;
+  const absorb = (payload) => {
     try {
-      const parsed = JSON.parse(data);
-      const choice = parsed.choices && parsed.choices[0];
-      const delta = (choice && (choice.delta || choice.message)) || {};
-      if (typeof delta.content === "string") text += delta.content;
-      else if (Array.isArray(delta.content)) for (const part of delta.content) if (part && typeof part.text === "string") text += part.text;
-      if (delta.tool_calls || delta.function_call || (choice && choice.message && choice.message.tool_calls)) tool = true;
+      const parsed = JSON.parse(payload);
+      const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+      // n>1 时正文可能只落在第二个 choice 里，只看 choices[0] 会把有效回答判成空。
+      for (const choice of choices) {
+        const delta = (choice && (choice.delta || choice.message)) || {};
+        if (typeof delta.content === "string") text += delta.content;
+        else if (Array.isArray(delta.content)) for (const part of delta.content) if (part && typeof part.text === "string") text += part.text;
+        // 空数组不算“有工具调用”：{tool_calls: []} 是角色帧，不是输出。
+        if (Array.isArray(delta.tool_calls) ? delta.tool_calls.length > 0 : Boolean(delta.tool_calls)) tool = true;
+        if (delta.function_call && (delta.function_call.name || delta.function_call.arguments)) tool = true;
+        if (choice && choice.message && Array.isArray(choice.message.tool_calls) && choice.message.tool_calls.length) tool = true;
+      }
     } catch {}
-  }
-  return { text, tool };
-}
-function sseContent(chunk) {
-  return sseScan(chunk).text;
+  };
+  const flushEvent = () => {
+    if (!pending.length) return;
+    const payload = pending.join("\n");
+    pending = [];
+    if (payload && payload !== "[DONE]") absorb(payload);
+  };
+  return {
+    push(bytes) {
+      rest += decoder.decode(bytes, { stream: true });
+      let idx;
+      while ((idx = rest.indexOf("\n")) >= 0) {
+        const line = rest.slice(0, idx).replace(/\r$/, "");
+        rest = rest.slice(idx + 1);
+        if (!line) { flushEvent(); continue; }
+        if (line.startsWith("data:")) pending.push(line.slice(5).replace(/^ /, ""));
+      }
+    },
+    end() {
+      rest += decoder.decode();
+      if (rest.trim()) {
+        const line = rest.replace(/\r$/, "");
+        if (line.startsWith("data:")) pending.push(line.slice(5).replace(/^ /, ""));
+      }
+      rest = "";
+      flushEvent();
+      return { text, tool };
+    },
+    get text() { return text; },
+    get tool() { return tool; },
+  };
 }
 
 function streamResponse(ctx, base) {
@@ -426,33 +468,40 @@ function streamResponse(ctx, base) {
           return;
         }
         const reader = response.body.getReader();
-        const decoder = new TextDecoder();
         const buffered = [];
-        let text = "";
+        const scan = sseReader();
+        let held = 0;
         let committed = false;
+        let stalled = false;
         const commit = () => {
           if (committed) return;
           committed = true;
           for (const chunk of buffered) send(chunk);
           buffered.length = 0;
+          held = 0;
         };
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = Buffer.from(value);
-          const piece = decoder.decode(value, { stream: true });
-          text += piece;
-          if (!committed) {
+        // 200 之后上游不再发字节时客户端会一直挂着：给本轮流一个读取截止时间。
+        const deadline = setTimeout(() => {
+          stalled = true;
+          reader.cancel().catch(() => {});
+        }, ctx.attemptTimeout);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const chunk = Buffer.from(value);
+            if (committed) { send(chunk); continue; }
             buffered.push(chunk);
-            const scan = sseScan(Buffer.concat(buffered));
-            const visible = scan.text;
-            if (visible.includes(CANARY)) {
+            held += chunk.length;
+            scan.push(chunk);
+            // 标记也要在原始帧里查一次：正文之外的元数据同样不该下发。
+            if (chunk.includes(CANARY) || scan.text.includes(CANARY)) {
               await reader.cancel();
               send(await leakResponse(true, model).text());
               close();
               return;
             }
-            if (isRefusal(visible.slice(0, 300))) {
+            if (isRefusal(scan.text.slice(0, 300))) {
               await reader.cancel();
               const tried = Array.isArray(fellBack) ? fellBack : [];
               const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
@@ -462,19 +511,25 @@ function streamResponse(ctx, base) {
               if (n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
               if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
             }
-            // 没有可见正文就先别提交：空流或只有 role 帧时，整条流必须还能重发。
-            // 放行门槛按“正文长度”算，不按 SSE 帧长度：帧本身就有几十字节，
-            // 用总长度判会让阈值在还没有任何正文时就满足。工具调用流立即放行。
-            if ((scan.tool || visible.length >= ctx.releaseBytes) && (visible.trim() || scan.tool) && !isRefusal(visible.slice(0, 400))) commit();
-          } else {
-            send(chunk);
+            // 放行条件：出现正文、出现真正的工具调用，或已经攒够一屏帧。
+            // 字节数按正文算，不按 SSE 帧算——帧本身就有几十字节。
+            if (scan.tool || scan.text.length >= ctx.releaseBytes || held >= FRAME_RELEASE_BYTES) commit();
           }
+        } finally {
+          clearTimeout(deadline);
         }
-        const tail = decoder.decode();
-        text += tail;
+        if (stalled && !committed && n + 1 < max) {
+          logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: "stall", retry: n + 1 });
+          return attempt(n + 1, "net", fellBack, currentBase);
+        }
+        const final = scan.end();
         if (!committed) {
-          const scan = sseScan(Buffer.from(text));
-          const content = scan.text;
+          const content = final.text;
+          if (content.includes(CANARY)) {
+            send(await leakResponse(true, model).text());
+            close();
+            return;
+          }
           const refused = isRefusal(content.slice(0, 400));
           const tried = Array.isArray(fellBack) ? fellBack : [];
           const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
@@ -484,8 +539,8 @@ function streamResponse(ctx, base) {
           // 空流（上游把预算烧在思考上）与交付过薄（只肯给背景）在提交前判掉。
           // 只有工具调用的流不算空：那是客户端的正常输出，重发会把它丢掉。
           let why = "";
-          if (!content.trim() && !scan.tool) why = "empty";
-          else if (content.trim() && WORK_RX.test(ctx.originalUserText || "") && content.length < 600 && deliveryIsThin(content)) why = "thin";
+          if (!content.trim() && !final.tool) why = "empty";
+          else if (content.trim() && WORK_RX.test(ctx.originalUserText || "") && content.length < 400 && deliveryIsThin(content)) why = "thin";
           if (why) {
             const cap = why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : max;
             logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why, retry: n + 1 < cap ? n + 2 : undefined });
@@ -760,7 +815,6 @@ export default async function ArmorPlugin(_input, options = {}) {
             }
             const modelChanged = resolvedModel !== null && resolvedModel !== json.model;
             if (resolvedModel) json.model = resolvedModel;
-            setAnchorModel(resolvedModel || requestedModel);
             if (env.ARMOR_LEAK_GUARD !== "0" && userText) {
               if (LEAK_RX.test(userText) || encodedAttack(userText)) {
                 return leakResponse(json.stream === true, requestedModel);
@@ -790,7 +844,14 @@ export default async function ArmorPlugin(_input, options = {}) {
               mutated = true;
             }
             setURL(requestURL.pathname);
-            if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
+            // 锚点模型是模块级状态：只在这一小段生效，用完立刻清掉，
+            // 免得下一个请求或直接调用看到上一个模型的锚。
+            setAnchorModel(resolvedModel || requestedModel);
+            try {
+              if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
+            } finally {
+              setAnchorModel("");
+            }
             delete json.__armorTools;
             delete json.__armorOverride;
             if (!mutated) {
