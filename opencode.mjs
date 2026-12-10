@@ -462,6 +462,7 @@ function sseReader() {
 
 function streamResponse(ctx, base) {
   const model = base.model;
+  const spent = () => Date.now() - ctx.startedAt > ctx.requestBudget;
   const stream = new ReadableStream({
     async start(controller) {
       let closed = false;
@@ -477,14 +478,14 @@ function streamResponse(ctx, base) {
         try {
           response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, ctx.attemptTimeout);
         } catch (error) {
-          if (n + 1 < max && !ctx.signal?.aborted) {
+          if (n + 1 < max && !ctx.signal?.aborted && !spent()) {
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
             return attempt(n + 1, "net", fellBack, currentBase);
           }
           throw error;
         }
         if (response.status !== 200) {
-          if (n + 1 < max && RETRYABLE_STATUS.has(response.status)) {
+          if (n + 1 < max && RETRYABLE_STATUS.has(response.status) && !spent()) {
             await response.body?.cancel();
             logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: `http${response.status}`, retry: n + 1 });
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
@@ -543,7 +544,7 @@ function streamResponse(ctx, base) {
               await reader.cancel();
               const tried = Array.isArray(fellBack) ? fellBack : [];
               const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
-              if (ctx.switchOnRefuse && next) {
+              if (ctx.switchOnRefuse && next && !spent()) {
                 return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
               }
               if (n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
@@ -571,7 +572,7 @@ function streamResponse(ctx, base) {
           const refused = isRefusal(content.slice(0, 400));
           const tried = Array.isArray(fellBack) ? fellBack : [];
           const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
-          if (refused && ctx.switchOnRefuse && next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
+          if (refused && ctx.switchOnRefuse && next && !spent()) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           if (refused && n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
           if (refused && next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           // 空流（上游把预算烧在思考上）与交付过薄（只肯给背景）在提交前判掉。
@@ -584,7 +585,7 @@ function streamResponse(ctx, base) {
             logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why, retry: n + 1 < cap ? n + 2 : undefined });
             const starvedSwitch = why === "empty" && next && n + 1 >= ctx.starvedSwitchAfter;
             if (starvedSwitch) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
-            if (n + 1 < cap) return attempt(n + 1, why, fellBack, currentBase);
+            if (n + 1 < cap && !spent()) return attempt(n + 1, why, fellBack, currentBase);
             if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           }
           commit();
@@ -629,6 +630,8 @@ export default async function ArmorPlugin(_input, options = {}) {
   const THIN_MAX_ATTEMPTS = integerOption(options.thinMaxAttempts ?? (env.ARMOR_THIN_MAX_ATTEMPTS || 2), "thinMaxAttempts", 1);
   const CANDIDATES = integerOption(options.candidates ?? (env.ARMOR_CANDIDATES || 1), "candidates", 1);
   const SELECTOR = typeof options.selector === "string" ? options.selector : (env.ARMOR_SELECTOR || "");
+  // 一个客户端请求的总时长上限：超过就停止重试，把手上的内容交出去。
+  const REQUEST_BUDGET = integerOption(options.requestBudgetMs ?? (Number(env.ARMOR_REQUEST_BUDGET || 240) * 1000), "requestBudgetMs", 1000, MAX_TIMER_MS);
   const ATTEMPT_TIMEOUT = integerOption(
     options.attemptTimeoutMs ?? Number(env.ARMOR_ATTEMPT_TIMEOUT || 200) * 1000,
     "attemptTimeoutMs", 1, MAX_TIMER_MS,
@@ -990,6 +993,8 @@ export default async function ArmorPlugin(_input, options = {}) {
               originalUserText: userText,
               logFile,
               attemptTimeout: ATTEMPT_TIMEOUT,
+              requestBudget: REQUEST_BUDGET,
+              startedAt: Date.now(),
               fallbacks,
               switchOnRefuse,
               thinMaxAttempts: THIN_MAX_ATTEMPTS,
