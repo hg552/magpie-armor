@@ -637,6 +637,35 @@ export default async function ArmorPlugin(_input, options = {}) {
   const discoveryDropRules = dropRules.filter((rule) => rule !== "custom/");
   const discover = options.discover !== false && env.ARMOR_DISCOVER !== "0";
   const discoverTimeout = integerOption(options.discoverTimeoutMs ?? 4000, "discoverTimeoutMs", 1, MAX_TIMER_MS);
+  // 思考档位：数组 = 所有模型；对象 = 按模型 id、"前缀/" 或 "*" 覆盖（在目录之上）。
+  const EFFORTS = options.efforts ?? null;
+
+  // 思考档位：magpie 与 OpenCode 都从 variant 的键读出这个模型能选的档位。
+  function variantsOf(levels) {
+    return Object.fromEntries((Array.isArray(levels) ? levels : []).map((level) => [String(level), { reasoningEffort: String(level) }]));
+  }
+  function effortsFor(id, meta) {
+    let picked = meta && Array.isArray(meta.efforts) ? meta.efforts : [];
+    if (Array.isArray(EFFORTS)) picked = EFFORTS;
+    else if (EFFORTS && typeof EFFORTS === "object") {
+      const keys = Object.keys(EFFORTS);
+      const hit = keys.find((k) => k === id)
+        ?? keys.filter((k) => k.endsWith("/") && String(id).startsWith(k)).sort((a, b) => b.length - a.length)[0]
+        ?? keys.find((k) => k === "*");
+      if (hit) picked = EFFORTS[hit];
+    }
+    return Array.isArray(picked) ? picked.map(String) : [];
+  }
+  // 目录里的档位：reasoning_levels 优先，其次 supported_reasoning_levels；说不想就是没有。
+  function effortLevels(row) {
+    if (!row || row.reasoning === false) return [];
+    for (const list of [row.reasoning_levels, row.supported_reasoning_levels]) {
+      if (!Array.isArray(list)) continue;
+      const levels = [...new Set(list.map((value) => String(value || "").trim()).filter(Boolean))];
+      if (levels.length) return levels;
+    }
+    return [];
+  }
 
   async function discoverModels() {
     if (!discover) return null;
@@ -670,6 +699,9 @@ export default async function ArmorPlugin(_input, options = {}) {
             context: Number(row.context_length || row.context_window || 0) || 0,
             output: Number(row.max_output_tokens || 0) || 0,
           },
+          // 目录说什么就信什么：说它不想就是不想，列了哪几档就是能选哪几档。
+          reasoning: row.reasoning !== false,
+          efforts: effortLevels(row),
         };
         if (!modelMap.has(id)) modelMap.set(id, upstream);
         if (!modelMap.has(`${providerId}/${id}`)) modelMap.set(`${providerId}/${id}`, upstream);
@@ -750,7 +782,8 @@ export default async function ArmorPlugin(_input, options = {}) {
       headers: {},
       capabilities: {
         temperature: true,
-        reasoning: true,
+        // 目录没表态时保持 true：宁可多给一个开关，也不假装模型不想。
+        reasoning: meta && meta.reasoning === false ? false : true,
         attachment: false,
         toolcall: true,
         input: { text: true, image: false, audio: false, video: false, pdf: false },
@@ -758,7 +791,7 @@ export default async function ArmorPlugin(_input, options = {}) {
         interleaved: false,
       },
       release_date: "",
-      variants: {},
+      variants: variantsOf(effortsFor(id, meta)),
     };
   }
 
@@ -769,7 +802,21 @@ export default async function ArmorPlugin(_input, options = {}) {
     async config(config) {
       config.provider ??= {};
       const discovered = await refreshModels();
-      const models = { ...(discovered ?? {}), ...explicitModels };
+      // 配置形态同样要带档位：OpenCode 自己的界面也从 variant 的键读它们。
+      const models = Object.fromEntries(
+        Object.entries({ ...(discovered ?? {}), ...explicitModels }).map(([id, meta]) => {
+          const variants = variantsOf(effortsFor(id, meta));
+          return [
+            id,
+            {
+              name: (meta && meta.name) || id,
+              ...(meta && meta.limit ? { limit: meta.limit } : {}),
+              ...(meta && meta.reasoning === false ? {} : { reasoning: true }),
+              ...(Object.keys(variants).length ? { variants } : {}),
+            },
+          ];
+        }),
+      );
       config.provider[providerId] = {
         ...(config.provider[providerId] ?? {}),
         name: "Armor",

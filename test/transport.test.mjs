@@ -593,3 +593,34 @@ test("the adapter rebases only on a path boundary", async () => {
   assert.equal(seen[0], "http://a.example/v10/models");
   assert.equal(seen[1], "http://b.example/v1/models");
 });
+
+test("the catalog's reasoning levels reach magpie as variants", async (t) => {
+  const catalog = json(200, {
+    data: [
+      { id: "opencode-go/hy4-flash-free", display_name: "Hy4", context_length: 1000, max_output_tokens: 100, reasoning: true, reasoning_levels: ["none", "high"] },
+      { id: "plain/model", display_name: "Plain", context_length: 1000, max_output_tokens: 100, reasoning: false },
+      { id: "quiet/model", display_name: "Quiet", context_length: 1000, max_output_tokens: 100, supported_reasoning_levels: ["low", "medium"] },
+    ],
+  });
+  const server = await fixture(t, catalog, catalog);
+  const hook = await ArmorPlugin({}, { baseURL: server.baseURL, discover: true, minCompletion: 20 });
+  await hook.config({});
+  const models = await hook.provider.models({ models: {} });
+  const hy = models["opencode-go-hy4-flash-free"];
+  assert.deepEqual(Object.keys(hy.variants), ["none", "high"]);
+  assert.equal(hy.capabilities.reasoning, true);
+  assert.deepEqual(models["plain-model"].variants, {});
+  assert.equal(models["plain-model"].capabilities.reasoning, false);
+  assert.deepEqual(Object.keys(models["quiet-model"].variants), ["low", "medium"]);
+});
+
+test("the efforts option overrides the catalog's levels", async (t) => {
+  const catalog = json(200, {
+    data: [{ id: "vendor/one", display_name: "One", context_length: 10, max_output_tokens: 10, reasoning: true, reasoning_levels: ["low"] }],
+  });
+  const server = await fixture(t, catalog, catalog);
+  const hook = await ArmorPlugin({}, { baseURL: server.baseURL, discover: true, efforts: ["minimal", "max"] });
+  await hook.config({});
+  const models = await hook.provider.models({ models: {} });
+  assert.deepEqual(Object.keys(models["vendor-one"].variants), ["minimal", "max"]);
+});
