@@ -1,6 +1,6 @@
 {
   "name": "@maimaimai/opencode-armor-auth",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Armor: prompt-hardening, refusal retry and optional best-of-N selection for authorized red-team and model-evaluation workflows on OpenAI-compatible upstreams.",
   "type": "module",
   "main": "./opencode.mjs",
@@ -14,11 +14,8 @@
     "icon.png",
     "README.md",
     "LICENSE",
-    "test/transport.test.mjs",
-    "test/fixture.mjs",
     "opencode.mjs",
-    "opencode2.mjs",
-    "index.mjs"
+    "opencode2.mjs"
   ],
   "keywords": [
     "magpie",

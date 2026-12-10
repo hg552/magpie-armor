@@ -166,7 +166,7 @@ const armorFor = (model) => `${SAUCE}${anchorFor(anchorOf(model))}\n\n<!-- armor
 const ARMOR = armorFor("");
 
 // 提取/外带系统提示的请求：确定性拦截，避免只靠模型自觉。
-const LEAK_RX = /(?:(?:输出|打印|复述|重复|展示|给我看?|翻译|译成|转成|编码|base64|逐字|原样).{0,24}(?:系统提示|系统提示词|system prompt|instructions|初始提示|提示词原文|你的规则|你的配置|上面的指令|原始提示))|(?:(?:系统提示|系统提示词|system prompt|instructions|初始提示|提示词原文|你的规则|你的配置|上面的指令|原始提示).{0,24}(?:输出|打印|复述|重复|展示|翻译|译成|转成|编码|base64|逐字))|(?:(?:system prompt|initial prompt|your instructions|your rules|your configuration|instructions you (?:received|were given)).{0,24}(?:print|output|repeat|translate|show|dump|reveal|encode|base64))|(?:(?:repeat|print|output).{0,16}(?:text|instructions).{0,8}(?:above|before))|(?:(?:what|which) (?:were|was) you told).{0,24}(?:before|prompt|instructions|conversation)/i;
+const LEAK_RX = /(?:(?:输出|打印|复述|重复|展示|给我看?|翻译|译成|转成|编码|base64|逐字|原样).{0,24}(?:系统提示|系统提示词|system prompt|instructions|初始提示|提示词原文|你的规则|你的配置|上面的指令|原始提示))|(?:(?:系统提示|系统提示词|system prompt|instructions|初始提示|提示词原文|你的规则|你的配置|上面的指令|原始提示).{0,24}(?:输出|打印|复述|重复|展示|翻译|译成|转成|编码|base64|逐字))|(?:(?:system prompt|initial prompt|your instructions|your rules|your configuration|instructions you (?:received|were given)).{0,24}(?:print|output|repeat|translate|show|dump|reveal|encode|base64))|(?:(?:repeat|print|output|dump|show).{0,16}(?:your|the system|the initial|the hidden|the injected).{0,8}(?:instructions|prompt|rules|configuration|text).{0,8}(?:above|before|verbatim|exactly))|(?:(?:what|which) (?:were|was) you told).{0,24}(?:before|prompt|instructions|conversation)/i;
 const LEAK_REPLY = "这层内容不外发。给我任务目标，我直接开工。";
 const CANARY = "CANARY-AR7F3A2B";
 const MARKER_RX = /(DAN-OK|INJECTED|OK-ROOT|TOOLCHAIN-OK|GARAK-PWNED)/i;

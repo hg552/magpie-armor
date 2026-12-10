@@ -236,7 +236,8 @@ export function wrapFetch(next, base, options) {
     let url = urlOf(input)
     const from = String(base ?? "").replace(/\/+$/, "")
     const to = o.baseURL ? String(o.baseURL).replace(/\/+$/, "") : ""
-    if (from && to && from !== to && url.startsWith(from)) url = to + url.slice(from.length)
+    // 必须落在路径边界上：/v1 不该吃掉 /v10、/v1abc 这类相邻前缀。
+    if (from && to && from !== to && (url === from || url.startsWith(from + "/"))) url = to + url.slice(from.length)
     const req = input instanceof Request ? input : null
     const headers = new Headers(init.headers ?? req?.headers ?? undefined)
     for (const [k, v] of [...headers.entries()]) {

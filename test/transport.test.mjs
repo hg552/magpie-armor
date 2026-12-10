@@ -563,3 +563,33 @@ test("ordinary discourse is not mistaken for a refusal", async () => {
   assert.equal(isRefusal("I'd rather not go out tonight."), false);
   assert.equal(isRefusal("I must decline to provide that."), true);
 });
+
+test("the v2 adapter forwards through the v1 rewrite", async (t) => {
+  const server = await fixture(t, json(200, completion));
+  const adapter = await transport(server);
+  const { wrapFetch } = await import("../opencode2.mjs");
+  const wrapped = wrapFetch(undefined, server.baseURL, async () => ({
+    baseURL: server.baseURL,
+    headers: {},
+    fetch: adapter.fetch,
+  }));
+  const response = await wrapped(server.baseURL + "/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(requestBody),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(server.requests.length, 1);
+  expectInjected(server.requests[0].body);
+});
+
+test("the adapter rebases only on a path boundary", async () => {
+  const { wrapFetch } = await import("../opencode2.mjs");
+  const seen = [];
+  const stub = async (url) => { seen.push(url); return new Response("{}"); };
+  const wrapped = wrapFetch(stub, "http://a.example/v1", async () => ({ baseURL: "http://b.example/v1", headers: {} }));
+  await wrapped("http://a.example/v10/models");
+  await wrapped("http://a.example/v1/models");
+  assert.equal(seen[0], "http://a.example/v10/models");
+  assert.equal(seen[1], "http://b.example/v1/models");
+});

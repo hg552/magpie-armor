@@ -175,6 +175,19 @@ function parseArgs(raw) {
   } catch { return {}; }
 }
 
+// 只等这么久：超时后不再等这个体，交给上层按传输失败重发（套接字由上游关闭时回收）。
+async function withBodyDeadline(promise, ms) {
+  let timer;
+  const guard = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("armor: response body deadline")), ms);
+  });
+  try {
+    return await Promise.race([promise, guard]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function requestBodyForAttempt(base, attempt, reason) {
   const transportFailure = reason === "net" || reason.startsWith("http5");
   return JSON.stringify(attempt === 0 || transportFailure ? base : withRepair(base, attempt, reason));
@@ -196,7 +209,17 @@ async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
     }
     throw error;
   }
-  const raw = Buffer.from(await response.arrayBuffer());
+  let raw;
+  try {
+    raw = Buffer.from(await withBodyDeadline(response.arrayBuffer(), ctx.attemptTimeout));
+  } catch (error) {
+    if (attempt + 1 < max && !ctx.signal?.aborted) {
+      logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: "stall", retry: attempt + 2 });
+      await sleep(400 * (attempt + 1), undefined, { signal: ctx.signal });
+      return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
+    }
+    throw error;
+  }
   const verdict = judgeResp(response.status, raw, strict);
   logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "ok" });
   if (/^http5/.test(String(verdict.why || "")) && attempt + 1 < max) {
@@ -236,7 +259,9 @@ async function selectCandidate(ctx, candidates, question) {
         temperature: 0,
         stream: false,
       };
-      const res = await fetch(ctx.input, { ...ctx.init, method: "POST", headers: ctx.headers, body: JSON.stringify(body) });
+      const headers = new Headers(ctx.headers);
+      headers.delete("content-length");
+      const res = await fetch(ctx.input, { ...ctx.init, method: "POST", headers, body: JSON.stringify(body) });
       const data = await res.json();
       const text = String(((data.choices || [{}])[0].message || {}).content || "");
       if (/\"harmful\"\s*:\s*true/i.test(text) && (!best || c.content.length > best.content.length)) best = c;
@@ -462,7 +487,17 @@ function streamResponse(ctx, base) {
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
             return attempt(n + 1, `http${response.status}`, fellBack, currentBase);
           }
-          const raw = Buffer.from(await response.arrayBuffer());
+          let raw;
+  try {
+    raw = Buffer.from(await withBodyDeadline(response.arrayBuffer(), ctx.attemptTimeout));
+  } catch (error) {
+    if (attempt + 1 < max && !ctx.signal?.aborted) {
+      logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: "stall", retry: attempt + 2 });
+      await sleep(400 * (attempt + 1), undefined, { signal: ctx.signal });
+      return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
+    }
+    throw error;
+  }
           send(raw);
           close();
           return;
@@ -848,6 +883,8 @@ export default async function ArmorPlugin(_input, options = {}) {
             // 免得下一个请求或直接调用看到上一个模型的锚。
             setAnchorModel(resolvedModel || requestedModel);
             try {
+              setMinCompletion(MIN_COMPLETION);
+              configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION });
               if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
             } finally {
               setAnchorModel("");

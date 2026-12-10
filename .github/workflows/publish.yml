@@ -17,9 +17,9 @@ name: Publish
 # workflow completes one publish.
 
 on:
+  # 只由 release 事件触发：手动 dispatch 会让分支上的未打标签提交走到 npm publish。
   release:
     types: [published]
-  workflow_dispatch:
 
 permissions:
   contents: read
