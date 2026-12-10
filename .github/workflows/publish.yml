@@ -1,0 +1,60 @@
+name: Publish
+
+# Publishes package.json's version to npm on every published GitHub release,
+# signing in with npm trusted publishing (OIDC) instead of a long-lived token.
+# No NPM_TOKEN secret is read here: npm trusts this workflow by name, via the
+# entry under npmjs.com -> the package -> Settings -> Trusted Publishers:
+#
+#   Publisher:            GitHub Actions
+#   Organization or user: hg552
+#   Repository:           magpie-armor
+#   Workflow filename:    publish.yml
+#   Environment name:     (empty)
+#
+# Renaming this file means updating that entry, or the publish step fails with
+# a 404/ENEEDAUTH.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # npm 11.5.1 or newer is what speaks trusted publishing.
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Toolchain
+        run: |
+          node --version
+          npm --version
+
+      - name: Check the release tag matches package.json
+        if: github.event_name == 'release'
+        run: |
+          set -eu
+          pkg="$(node -p "require('./package.json').version")"
+          tag="${GITHUB_REF_NAME#v}"
+          echo "package.json=${pkg} tag=${tag}"
+          if [ "${pkg}" != "${tag}" ]; then
+            echo "::error::release tag ${tag} does not match package.json ${pkg}"
+            exit 1
+          fi
+
+      - name: Test
+        run: npm test
+
+      - name: Publish
+        run: npm publish --access public --provenance
