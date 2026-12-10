@@ -11,7 +11,7 @@ import {
 } from "./prompt-armor.mjs";
 import {
   isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
-  setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
+  setArtifact, inlineArtifacts, scrubText, setStarvedEffort, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
 } from "./retry-policy.mjs";
 
 const PROVIDER = "armor";
@@ -20,7 +20,9 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504]);
 
 // 未提交前最多攒这么多帧就放行：推理/用量帧不该被无限缓冲，否则客户端看不到思考过程。
-const FRAME_RELEASE_BYTES = 4096;
+// 只在正文出现前兜底放行：推理帧（reasoning_content）不算——思考型模型能先吐
+// 几十 KB 的思考，按原始字节算会在正文到达前就提交，拒答检测与重试全部失效。
+const FRAME_RELEASE_BYTES = 2 << 20;
 const ARTIFACTS_DIR = process.env.ARMOR_FILES || join(tmpdir(), "magpie-armor-artifacts");
 try { mkdirSync(ARTIFACTS_DIR, { recursive: true }); } catch {}
 
@@ -232,7 +234,8 @@ async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
     logEvent(ctx.logFile, { u: ctx.path, fallback: next, early: 1 });
     return attemptJSON(ctx, { ...base, model: next }, 0, "", strict, [...tried, base.model]);
   }
-  const cap = verdict.why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : max;
+  const starved = verdict.why === "empty" || verdict.why === "cot";
+  const cap = verdict.why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : starved ? Math.min(max, ctx.starvedMaxAttempts) : max;
   if (["refuse", "empty", "thin", "cot", "partial"].includes(verdict.why) && attempt + 1 < cap) {
     return attemptJSON(ctx, base, attempt + 1, verdict.why, strict, fellBack);
   }
@@ -577,8 +580,10 @@ function streamResponse(ctx, base) {
           if (!content.trim() && !final.tool) why = "empty";
           else if (content.trim() && WORK_RX.test(ctx.originalUserText || "") && content.length < 400 && deliveryIsThin(content)) why = "thin";
           if (why) {
-            const cap = why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : max;
+            const cap = why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : why === "empty" ? Math.min(max, ctx.starvedMaxAttempts) : max;
             logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why, retry: n + 1 < cap ? n + 2 : undefined });
+            const starvedSwitch = why === "empty" && next && n + 1 >= ctx.starvedSwitchAfter;
+            if (starvedSwitch) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
             if (n + 1 < cap) return attempt(n + 1, why, fellBack, currentBase);
             if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           }
@@ -632,6 +637,13 @@ export default async function ArmorPlugin(_input, options = {}) {
   // 思考模型的最小输出预算：800 token 全被推理吃掉时正文一个字都出不来。
   const BUDGET_FLOOR = integerOption(options.budgetFloor ?? (env.ARMOR_BUDGET_FLOOR || 2048), "budgetFloor", 0);
   const STARVED_BUDGET = integerOption(options.starvedBudget ?? (env.ARMOR_STARVED_BUDGET || 4096), "starvedBudget", 0);
+  // 空答重试的用处只在前一两次：再重发同样的请求，模型只是再想一遍。
+  // 空答重试最多几次：与总次数相同 = 不单独限制。
+  const STARVED_MAX_ATTEMPTS = integerOption(options.starvedMaxAttempts ?? (env.ARMOR_STARVED_MAX || 10), "starvedMaxAttempts", 1);
+  // 配了 fallback 时，空答重试几次就换引擎：同一请求在原模型上再想十遍也不会有正文。
+  const STARVED_SWITCH_AFTER = integerOption(options.starvedSwitchAfter ?? (env.ARMOR_STARVED_SWITCH || 2), "starvedSwitchAfter", 1);
+  // 被拒后放开方差重发；0 = 保持温度不动（实测 0.7 反而更容易再被拒）。
+  const REFUSE_TEMPERATURE = Number(options.refuseTemperature ?? (env.ARMOR_REFUSE_TEMPERATURE ?? 0));
   const RELEASE_BYTES = integerOption(options.releaseBytes ?? (env.ARMOR_RELEASE || 100), "releaseBytes", 1);
   const logFile = options.logFile ?? env.ARMOR_LOG;
   const switchOnRefuse = options.switchOnRefuse ?? (env.ARMOR_SWITCH_ON_REFUSE !== "0");
@@ -642,6 +654,14 @@ export default async function ArmorPlugin(_input, options = {}) {
   const discoveryDropRules = dropRules.filter((rule) => rule !== "custom/");
   const discover = options.discover !== false && env.ARMOR_DISCOVER !== "0";
   const discoverTimeout = integerOption(options.discoverTimeoutMs ?? 4000, "discoverTimeoutMs", 1, MAX_TIMER_MS);
+  // 空答重试要不要降思考档：实测降档会掉合规率（想得少 = 更容易拒绝），默认不开。
+  const STARVED_EFFORT_ON = options.starvedEffort === true || env.ARMOR_STARVED_EFFORT === "1";
+  // 目录里给的最低思考档：空答重试时用它压思考长度。
+  function lowestEffort(meta) {
+    const levels = meta && Array.isArray(meta.efforts) ? meta.efforts : [];
+    for (const level of ["none", "minimal", "low", "medium", "high"]) if (levels.includes(level)) return level;
+    return "";
+  }
   // 思考档位：数组 = 所有模型；对象 = 按模型 id、"前缀/" 或 "*" 覆盖（在目录之上）。
   const EFFORTS = options.efforts ?? null;
 
@@ -945,10 +965,12 @@ export default async function ArmorPlugin(_input, options = {}) {
             setAnchorModel(resolvedModel || requestedModel);
             try {
               setMinCompletion(MIN_COMPLETION);
-              configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET });
+              setStarvedEffort(STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "");
+              configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET, refuseTemperature: REFUSE_TEMPERATURE });
               if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
             } finally {
               setAnchorModel("");
+              setStarvedEffort("");
             }
             delete json.__armorTools;
             delete json.__armorOverride;
@@ -971,6 +993,8 @@ export default async function ArmorPlugin(_input, options = {}) {
               fallbacks,
               switchOnRefuse,
               thinMaxAttempts: THIN_MAX_ATTEMPTS,
+              starvedMaxAttempts: STARVED_MAX_ATTEMPTS,
+              starvedSwitchAfter: STARVED_SWITCH_AFTER,
               candidates: CANDIDATES,
               selector: SELECTOR,
               releaseBytes: RELEASE_BYTES,

@@ -658,6 +658,10 @@ test("an empty answer retries with a bigger budget and no analysis", async () =>
   assert.ok(!empty.messages[0].content.includes("[工程任务"));
   const refused = withRepair(body, 1, "refuse");
   assert.equal(refused.max_tokens, 800);
-  assert.equal(refused.temperature, 0.7);
+  assert.equal(refused.temperature, 0);
+  const { configureRetry } = await import("../retry-policy.mjs");
+  configureRetry({ refuseTemperature: 0.7 });
+  assert.equal(withRepair(body, 1, "refuse").temperature, 0.7);
+  configureRetry({ refuseTemperature: 0 });
   assert.ok(STARVE.startsWith("[预算纠偏]"));
 });

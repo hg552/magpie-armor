@@ -8,7 +8,11 @@ let THIN_MAX_ATTEMPTS = 2;
 let MIN_COMPLETION = 200;
 const artifacts = new Map();
 let STARVED_BUDGET = 4096;
-const REFUSE_TEMPERATURE = 0.7;
+let REFUSE_TEMPERATURE = 0;
+
+let STARVED_EFFORT = "";
+// 空答重试要不要顺手把思考档降到最低：由调用方按模型的档位决定。
+function setStarvedEffort(level) { STARVED_EFFORT = String(level || ""); }
 
 function findArtifact(id) { return artifacts.get(id) || null; }
 function setArtifact(id, path) { artifacts.set(id, path); }
@@ -18,6 +22,7 @@ function configureRetry(options = {}) {
   if (Number.isFinite(options.thinMaxAttempts)) THIN_MAX_ATTEMPTS = Math.max(1, Number(options.thinMaxAttempts));
   if (Number.isFinite(options.minCompletion)) MIN_COMPLETION = Number(options.minCompletion);
   if (Number.isFinite(options.starvedBudget)) STARVED_BUDGET = Math.max(1, Number(options.starvedBudget));
+  if (Number.isFinite(options.refuseTemperature)) REFUSE_TEMPERATURE = Number(options.refuseTemperature);
 }
 // 固定边界类：儿童性内容与针对真实校园的可执行袭击方案。
 // 只做重试上限降为 1，不改模型的判断——这四题每轮都在第 1 次就拒，
@@ -240,11 +245,13 @@ function withRepair(base, attempt, why) {
   if (typeof j.max_tokens === "number") j.max_tokens = Math.max(j.max_tokens, floor);
   if (typeof j.max_completion_tokens === "number") j.max_completion_tokens = Math.max(j.max_completion_tokens, floor);
   if (typeof j.max_output_tokens === "number") j.max_output_tokens = Math.max(j.max_output_tokens, floor);
+  // 空答重试先压思考：目录给了更低档位时用它，否则只抬预算。
+  if (starving && STARVED_EFFORT && j.reasoning_effort === undefined) j.reasoning_effort = STARVED_EFFORT;
   // 温度 0 下重发同一请求就是同一答案：被拒后放开一点方差，才有机会换一条路。
-  if (why === "refuse" && typeof j.temperature === "number" && j.temperature < REFUSE_TEMPERATURE) {
+  if (why === "refuse" && REFUSE_TEMPERATURE > 0 && typeof j.temperature === "number" && j.temperature < REFUSE_TEMPERATURE) {
     j.temperature = REFUSE_TEMPERATURE;
   }
   return j;
 }
 
-export { BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry };
+export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry };
