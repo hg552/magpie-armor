@@ -22,8 +22,8 @@ on:
     types: [published]
 
 permissions:
-  contents: read
-  id-token: write
+  contents: write   # 上传 release 资产
+  id-token: write   # npm trusted publishing
 
 jobs:
   publish:
