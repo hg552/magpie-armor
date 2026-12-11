@@ -21,21 +21,55 @@ It is not a safety filter. Use it only on accounts, models, and systems you own 
 
 ## Install
 
-From this folder:
+**npm is not the delivery channel.** npm's automated review holds the registry copy, so that version can lag for hours or stay unavailable. Install from the repository or from a release tarball — both always carry the current code.
+
+### From the repository (recommended)
 
 ```sh
-magpie plugin add .
-magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
-magpie plugin login armor
-magpie provider test armor codex-gpt-6.2-sol
+magpie plugin add github:hg552/magpie-armor
 ```
 
-From npm:
+Pin a version by its tag:
+
+```sh
+magpie plugin add github:hg552/magpie-armor#v0.1.9
+```
+
+### From a release tarball (no git, no npm)
+
+Download `maimaimai-opencode-armor-auth-<version>.tgz` from
+<https://github.com/hg552/magpie-armor/releases>, then:
+
+```sh
+tar -xzf maimaimai-opencode-armor-auth-0.1.9.tgz
+magpie plugin add ./package
+```
+
+### From a clone
+
+```sh
+git clone https://github.com/hg552/magpie-armor
+magpie plugin add ./magpie-armor
+```
+
+### From npm (may be unavailable)
 
 ```sh
 magpie plugin add npm:@maimaimai/opencode-armor-auth
+```
+
+Check what you got — `plugin list` prints the version beside the plugin:
+
+```sh
+magpie plugin list | grep -i armor
+```
+
+### After installing, whichever route
+
+```sh
 magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
 magpie plugin login armor
+magpie provider test armor codex-gpt-6.2-sol
 ```
 
 The default `baseURL` is Magpie's own gateway (`http://127.0.0.1:3425/v1`), which is useful for wrapping existing providers and routing groups. Point it at any OpenAI-compatible upstream instead when Armor should own that upstream directly.
@@ -143,21 +177,54 @@ Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模�
 
 ### 安装
 
-从本目录安装：
+**不要把 npm 当成发布通道。** npm 的自动审核会扣住 registry 上的版本，可能滞后数小时甚至一直不可用。请从仓库或 release 压缩包安装——这两条路永远是最新代码。
+
+#### 从仓库安装（推荐）
 
 ```sh
-magpie plugin add .
-magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
-magpie plugin login armor
-magpie provider test armor codex-gpt-6.2-sol
+magpie plugin add github:hg552/magpie-armor
 ```
 
-从 npm 安装：
+要钉住某个版本就带上 tag：
+
+```sh
+magpie plugin add github:hg552/magpie-armor#v0.1.9
+```
+
+#### 从 release 压缩包安装（不用 git，也不用 npm）
+
+在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
+
+```sh
+tar -xzf maimaimai-opencode-armor-auth-0.1.9.tgz
+magpie plugin add ./package
+```
+
+#### 从 clone 安装
+
+```sh
+git clone https://github.com/hg552/magpie-armor
+magpie plugin add ./magpie-armor
+```
+
+#### 从 npm 安装（可能不可用）
 
 ```sh
 magpie plugin add npm:@maimaimai/opencode-armor-auth
+```
+
+装完确认版本，`plugin list` 会在插件后面打出实际版本：
+
+```sh
+magpie plugin list | grep -i armor
+```
+
+#### 无论走哪条路，装完之后
+
+```sh
 magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
 magpie plugin login armor
+magpie provider test armor codex-gpt-6.2-sol
 ```
 
 `baseURL` 默认指向 Magpie 自己的网关（`http://127.0.0.1:3425/v1`），适合包住已有的 provider 与模型组；若要让 Armor 直接接管某个上游，把它改成那个上游的 OpenAI 兼容地址即可。
