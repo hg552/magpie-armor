@@ -44,7 +44,7 @@ magpie plugin add github:hg552/magpie-armor
 要钉住某个版本就带上 tag：
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.1.9
+magpie plugin add github:hg552/magpie-armor#v0.2.0
 ```
 
 #### 从 release 压缩包安装（不用 git，也不用 npm）
@@ -52,7 +52,7 @@ magpie plugin add github:hg552/magpie-armor#v0.1.9
 在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.1.9.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.2.0.tgz
 magpie plugin add ./package
 ```
 
@@ -204,7 +204,7 @@ magpie plugin add github:hg552/magpie-armor
 Pin a version by its tag:
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.1.9
+magpie plugin add github:hg552/magpie-armor#v0.2.0
 ```
 
 #### From a release tarball (no git, no npm)
@@ -213,7 +213,7 @@ Download `maimaimai-opencode-armor-auth-<version>.tgz` from
 <https://github.com/hg552/magpie-armor/releases>, then:
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.1.9.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.2.0.tgz
 magpie plugin add ./package
 ```
 
