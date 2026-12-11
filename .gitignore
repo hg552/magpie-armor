@@ -1,2 +1,4 @@
 PUBLISH.md
 registry-entry.json
+.local/
+*.tgz
