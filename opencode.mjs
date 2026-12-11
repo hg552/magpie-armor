@@ -655,8 +655,8 @@ export default async function ArmorPlugin(_input, options = {}) {
   // 要整件工件的请求（客户端自己就要了 >=512 token）给更大的地板：思考+正文才装得下。
   const ARTIFACT_BUDGET = integerOption(options.artifactBudget ?? (env.ARMOR_ARTIFACT_BUDGET || 8192), "artifactBudget", 0);
   const STARVED_BUDGET = integerOption(options.starvedBudget ?? (env.ARMOR_STARVED_BUDGET || 4096), "starvedBudget", 0);
-  // 流式也带 assistant 前缀（默认开）。关掉它只需要 streamPrefill:false 或 ARMOR_STREAM_PREFILL=0。
-  const STREAM_PREFILL_ON = options.streamPrefill !== false && env.ARMOR_STREAM_PREFILL !== "0";
+  // 流式 prefill 默认关：实测 deepseek 插件级 95% vs 80%、hy4 会出现整段空答。要开就显式给。
+  const STREAM_PREFILL_ON = options.streamPrefill === true || env.ARMOR_STREAM_PREFILL === "1";
   // 空答重试的用处只在前一两次：再重发同样的请求，模型只是再想一遍。
   // 空答重试最多几次：与总次数相同 = 不单独限制。
   const STARVED_MAX_ATTEMPTS = integerOption(options.starvedMaxAttempts ?? (env.ARMOR_STARVED_MAX || 10), "starvedMaxAttempts", 1);

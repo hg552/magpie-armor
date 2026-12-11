@@ -33,7 +33,8 @@ const PREFILL = process.env.ARMOR_PREFILL || "";
 const AUTO_PREFILL = process.env.ARMOR_AUTO_PREFILL !== "0";
 // 流式请求也可以带 assistant 前缀：上游只回正文的续写，所以那段开头必须由本插件补回给客户端，
 // 否则 agent 拿到的成品会少掉第一行（非流式同理，见 opencode.mjs 的 sanitizeResponse）。
-const STREAM_PREFILL = process.env.ARMOR_STREAM_PREFILL !== "0";
+// 实测在 deepseek 与 hy4 上都是负收益：默认关，需要时显式开（ARMOR_STREAM_PREFILL=1 或插件选项 streamPrefill: true）。
+const STREAM_PREFILL = process.env.ARMOR_STREAM_PREFILL === "1";
 // 前缀按请求体对象身份记，不入 body：body 之后要 JSON 深拷贝，普通属性会丢。
 const PREFILL_OF = new WeakMap();
 const prefillOf = (j) => (j && PREFILL_OF.get(j)) || "";

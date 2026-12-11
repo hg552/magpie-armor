@@ -2,10 +2,13 @@
 // 后端仍是 magpie 网关 → 上游。生产里多的一跳是 magpie 自己的路由。
 import { createServer } from "node:http";
 import ArmorPlugin from "./index.mjs";
+const PORT = Number(process.env.PORT || 3431);
+const STREAM_PREFILL = process.env.STREAM_PREFILL !== "0";
 const hook = await ArmorPlugin({}, {
   baseURL: "http://127.0.0.1:3425/v1",
   discover: true,
   attemptTimeoutMs: 200000,
+  streamPrefill: STREAM_PREFILL,
 });
 const loader = await hook.auth.loader(async () => ({ type: "api", key: "armor-local" }));
 createServer(async (req, res) => {
@@ -24,4 +27,4 @@ createServer(async (req, res) => {
   } catch (e) {
     res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: String(e) } }));
   }
-}).listen(Number(process.env.PORT || 3431), "127.0.0.1", () => console.log("ready " + (process.env.PORT || 3431)));
+}).listen(PORT, "127.0.0.1", () => console.log("ready " + PORT + " prefill=" + STREAM_PREFILL));
