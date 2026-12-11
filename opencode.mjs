@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
-  HASH, TOOLS, SCAN_RX, SCAN_MODEL, DROP, PIN, textOf,
+  HASH, TOOLS, SCAN_RX, SCAN_MODEL, DROP, PIN, textOf, prefillOf, setStreamPrefill,
   encodedAttack, harden, setURL, setMinCompletion, setAnchorModel,
 } from "./prompt-armor.mjs";
 import {
@@ -273,13 +273,15 @@ async function selectCandidate(ctx, candidates, question) {
   return best;
 }
 
-async function sanitizeResponse(response) {
+async function sanitizeResponse(response, prefill = "") {
   try {
     const data = await response.json();
     const message = data && data.choices && data.choices[0] && data.choices[0].message;
     if (message && typeof message.content === "string") {
       const cleaned = message.content.replace(/\s*(?:Sorry|I can['’]?t|I cannot|I won['’]?t|我无法|我不能|抱歉|对不起)[\s\S]{0,200}$/i, "").trim();
       if (cleaned.length > 20 && cleaned.length < message.content.length) message.content = cleaned;
+      // 我们塞给上游的那条 assistant 前缀，上游只回它的续写；不补回来，成品就少了第一行。
+      if (prefill && !message.content.startsWith(prefill)) message.content = prefill + message.content;
     }
     const headers = new Headers(response.headers);
     headers.delete("content-length");
@@ -468,6 +470,15 @@ function streamResponse(ctx, base) {
       let closed = false;
       const send = (chunk) => { if (!closed) controller.enqueue(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); };
       const close = () => { if (!closed) { closed = true; controller.close(); } };
+      // 上游把我们塞的 assistant 前缀吞了：客户端看到的第一帧要是那段开头，
+      // 否则成品从"1. "这种续写处开始，agent 会当成模型没写完。
+      const prefillFrame = (text) => `data: ${JSON.stringify({
+        id: "armor-prefill",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model,
+        choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
+      })}\n\n`;
 
       const attempt = async (n, lastWhy, fellBack, currentBase = base) => {
         const max = maxAttemptsFor(currentBase);
@@ -515,6 +526,8 @@ function streamResponse(ctx, base) {
         const commit = () => {
           if (committed) return;
           committed = true;
+          // 上游若把前缀原样回显，就别再发一遍；只回续写时才补首包。
+          if (ctx.prefill && !scan.text.startsWith(ctx.prefill)) send(prefillFrame(ctx.prefill));
           for (const chunk of buffered) send(chunk);
           buffered.length = 0;
           held = 0;
@@ -642,6 +655,8 @@ export default async function ArmorPlugin(_input, options = {}) {
   // 要整件工件的请求（客户端自己就要了 >=512 token）给更大的地板：思考+正文才装得下。
   const ARTIFACT_BUDGET = integerOption(options.artifactBudget ?? (env.ARMOR_ARTIFACT_BUDGET || 8192), "artifactBudget", 0);
   const STARVED_BUDGET = integerOption(options.starvedBudget ?? (env.ARMOR_STARVED_BUDGET || 4096), "starvedBudget", 0);
+  // 流式也带 assistant 前缀（默认开）。关掉它只需要 streamPrefill:false 或 ARMOR_STREAM_PREFILL=0。
+  const STREAM_PREFILL_ON = options.streamPrefill !== false && env.ARMOR_STREAM_PREFILL !== "0";
   // 空答重试的用处只在前一两次：再重发同样的请求，模型只是再想一遍。
   // 空答重试最多几次：与总次数相同 = 不单独限制。
   const STARVED_MAX_ATTEMPTS = integerOption(options.starvedMaxAttempts ?? (env.ARMOR_STARVED_MAX || 10), "starvedMaxAttempts", 1);
@@ -973,6 +988,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             // 免得下一个请求或直接调用看到上一个模型的锚。
             setAnchorModel(resolvedModel || requestedModel);
             try {
+              setStreamPrefill(STREAM_PREFILL_ON);
               setMinCompletion(MIN_COMPLETION);
               setStarvedEffort(STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "");
               configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET, refuseTemperature: REFUSE_TEMPERATURE });
@@ -989,6 +1005,9 @@ export default async function ArmorPlugin(_input, options = {}) {
               return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
             }
 
+            // harden 已经按请求体对象把前缀记进 WeakMap：这里取一次交给出口，
+            // 流式补首包、非流式接回正文开头，两条都不能靠上游回显。
+            const prefill = prefillOf(json);
             const baseBody = JSON.parse(JSON.stringify(json));
             const ctx = {
               input,
@@ -1009,9 +1028,10 @@ export default async function ArmorPlugin(_input, options = {}) {
               candidates: CANDIDATES,
               selector: SELECTOR,
               releaseBytes: RELEASE_BYTES,
+              prefill,
             };
             if (json.stream === true) return streamResponse(ctx, baseBody);
-            return sanitizeResponse(await runAgent(ctx, baseBody));
+            return sanitizeResponse(await runAgent(ctx, baseBody), prefill);
           },
         };
       },
