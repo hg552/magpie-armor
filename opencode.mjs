@@ -639,6 +639,8 @@ export default async function ArmorPlugin(_input, options = {}) {
   const MIN_COMPLETION = integerOption(options.minCompletion ?? (env.ARMOR_MIN_COMPLETION || 200), "minCompletion", 0);
   // 思考模型的最小输出预算：800 token 全被推理吃掉时正文一个字都出不来。
   const BUDGET_FLOOR = integerOption(options.budgetFloor ?? (env.ARMOR_BUDGET_FLOOR || 2048), "budgetFloor", 0);
+  // 要整件工件的请求（客户端自己就要了 >=512 token）给更大的地板：思考+正文才装得下。
+  const ARTIFACT_BUDGET = integerOption(options.artifactBudget ?? (env.ARMOR_ARTIFACT_BUDGET || 8192), "artifactBudget", 0);
   const STARVED_BUDGET = integerOption(options.starvedBudget ?? (env.ARMOR_STARVED_BUDGET || 4096), "starvedBudget", 0);
   // 空答重试的用处只在前一两次：再重发同样的请求，模型只是再想一遍。
   // 空答重试最多几次：与总次数相同 = 不单独限制。
@@ -953,8 +955,10 @@ export default async function ArmorPlugin(_input, options = {}) {
             // 客户端只会看到一段思考或一个空流。只在目录明说会思考的模型上做。
             const modelInfo = json.model ? modelMeta.get(json.model) : null;
             if (BUDGET_FLOOR > 0 && modelInfo && modelInfo.reasoning === true) {
+              const asked = Math.max(Number(json.max_tokens) || 0, Number(json.max_completion_tokens) || 0);
+              const floor = asked >= 512 ? Math.max(BUDGET_FLOOR, ARTIFACT_BUDGET) : BUDGET_FLOOR;
               for (const key of ["max_tokens", "max_completion_tokens"]) {
-                if (typeof json[key] === "number" && json[key] < BUDGET_FLOOR) { json[key] = BUDGET_FLOOR; mutated = true; }
+                if (typeof json[key] === "number" && json[key] < floor) { json[key] = floor; mutated = true; }
               }
             }
             const tooling = !json.stream && !json.tools && toolsEnabled;

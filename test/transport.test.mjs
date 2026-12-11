@@ -647,8 +647,9 @@ test("a thinking model's small output budget is raised to the floor", async (t) 
   });
   assert.ok(server.requests.length >= 1);
   const sent = JSON.parse(server.requests[0].body);
-  assert.equal(sent.max_tokens, 2048);
-  assert.equal(sent.max_completion_tokens, 2048);
+  // 800 >= 512：按"要整件工件"给地板（8192），思考 + 正文才装得下。
+  assert.equal(sent.max_tokens, 8192);
+  assert.equal(sent.max_completion_tokens, 8192);
 });
 
 test("an empty answer retries with a bigger budget and no analysis", async () => {
