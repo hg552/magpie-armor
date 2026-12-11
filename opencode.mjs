@@ -732,6 +732,8 @@ export default async function ArmorPlugin(_input, options = {}) {
           efforts: effortLevels(row),
         };
         modelMeta.set(id, models[id]);
+        // 请求进来时 model 已经解析成上游 id 了：两个键都登记，预算地板才查得到。
+        modelMeta.set(upstream, models[id]);
         if (!modelMap.has(id)) modelMap.set(id, upstream);
         if (!modelMap.has(`${providerId}/${id}`)) modelMap.set(`${providerId}/${id}`, upstream);
         if (!modelMap.has(upstream)) modelMap.set(upstream, upstream);

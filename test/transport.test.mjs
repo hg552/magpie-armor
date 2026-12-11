@@ -416,6 +416,8 @@ test("catalog reordering preserves colliding aliases and passthrough cache metad
     baseURL: server.baseURL,
     injectPrompts: false,
     tools: false,
+    // 这个用例断言的是逐字节透传（别名与缓存键），把预算地板关掉。
+    budgetFloor: 0,
   });
   const config = {};
   await hook.config(config);
