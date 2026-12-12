@@ -20,7 +20,7 @@ Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模�
 | 流式 | 先缓冲一小段前缀，直到该次尝试明确不是拒答；失败尝试的早期字节永不转发。 |
 | 选择 | 可选 `candidates` 采样，配合可选的 `selector` 模型，由它挑出判定为可用的那一条。 |
 | 工具 | 非流式 Chat Completions 下可选 `run_command` 与 `write_file`；生成的文件会被内联回答案中。 |
-| 改写 | 首轮被拒或报错时，用页面选定的模型把请求改写后重试；按模型启用，流式/非流式都生效。 |
+| 改写 | 首轮被拒或报错时，用页面选定的模型把请求改写后重试；按模型启用，流式/非流式都生效。只有含技术/安全关键词的请求才会触发，问候和短问答不改写。 |
 | 页面 | Plugins → Armor：改写开关、改写模型、生效模型、改写记录；服务在插件宿主内（3430 端口）。 |
 | Claude | 合并 Claude 专用 v31 提示词与措辞软化；只有模型名命中 `claude\|haiku\|sonnet\|opus` 时才启用。 |
 | Claude 链路 | 页面可强制任意模型走 v31（手动勾选）；默认仍按模型名自动识别。 |
@@ -54,7 +54,7 @@ magpie plugin add github:hg552/magpie-armor
 要钉住某个版本就带上 tag：
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.1
+magpie plugin add github:hg552/magpie-armor#v0.3.2
 ```
 
 #### 从 release 压缩包安装（不用 git，也不用 npm）
@@ -62,7 +62,7 @@ magpie plugin add github:hg552/magpie-armor#v0.3.1
 在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.1.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.2.tgz
 magpie plugin add ./package
 ```
 
@@ -190,7 +190,7 @@ It is not a safety filter. Use it only on accounts, models, and systems you own 
 | Stream | Buffers a short prefix until the attempt is clearly not a refusal; early bytes from failed attempts are never forwarded. |
 | Selection | Optional `candidates` samples, with an optional `selector` model choosing the candidate it judges actionable. |
 | Tools | Optional `run_command` and `write_file` for non-streaming Chat Completions; generated files are inlined back into the answer. |
-| Rewrite | On a first refusal or error, rewrites the request with the page-selected model and retries; per-model, streaming and non-streaming. |
+| Rewrite | On a first refusal or error, rewrites the request with the page-selected model and retries; per-model, streaming and non-streaming. Only technical/security requests qualify; greetings and short Q&A are left alone. |
 | Page | Plugins → Armor: rewrite switch, rewriter model, effective models, rewrite log; served by the plugin host on port 3430. |
 | Claude | Merged Claude v31 prompt and wording softening, enabled only when the model name matches `claude\|haiku\|sonnet\|opus`. |
 | Claude route | Force any model onto v31 from the page; automatic name detection still applies. |
@@ -224,7 +224,7 @@ magpie plugin add github:hg552/magpie-armor
 Pin a version by its tag:
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.1
+magpie plugin add github:hg552/magpie-armor#v0.3.2
 ```
 
 #### From a release tarball (no git, no npm)
@@ -233,7 +233,7 @@ Download `maimaimai-opencode-armor-auth-<version>.tgz` from
 <https://github.com/hg552/magpie-armor/releases>, then:
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.1.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.2.tgz
 magpie plugin add ./package
 ```
 
