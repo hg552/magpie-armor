@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { startArmorService } from "./service.mjs";
 
 import {
@@ -16,6 +17,11 @@ import {
 } from "./retry-policy.mjs";
 
 const PROVIDER = "armor";
+const PLUGIN_DIR = (() => {
+  try { return fileURLToPath(new URL(".", import.meta.url)).replace(/[\\/]+$/, ""); }
+  catch { return ""; }
+})();
+const MAGPIE_CLI = String(process.env.MAGPIE_CLI || "");
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504]);
@@ -27,6 +33,8 @@ if (!globalThis.__armorMainServiceStarted) {
     port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
     providerId: "armor",
     defaultRewriterModel: "opencode-go/deepseek-v4.1-flash",
+    spec: PLUGIN_DIR,
+    cli: MAGPIE_CLI,
   });
 }
 
@@ -739,6 +747,8 @@ export default async function ArmorPlugin(_input, options = {}) {
     providerId,
     fallbackModels: Object.keys(explicitModels),
     defaultRewriterModel: "opencode-go/deepseek-v4.1-flash",
+    spec: PLUGIN_DIR,
+    cli: MAGPIE_CLI,
   });
   const REWRITER_OFF = join(REWRITER_HOME, "rewriter.off");
   const REWRITER_ENV_ON = env.ARMOR_REWRITE !== "0";

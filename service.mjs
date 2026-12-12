@@ -3,6 +3,7 @@
 import http from "node:http";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 
 const UI_HTML = (() => {
   try { return readFileSync(new URL("./page/ui.html", import.meta.url), "utf8"); }
@@ -11,7 +12,7 @@ const UI_HTML = (() => {
 
 let server = null;
 
-export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "opencode-go/deepseek-v4.1-flash" }) {
+export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "opencode-go/deepseek-v4.1-flash", spec = "", cli = "" }) {
   if (server) return server;
   try { mkdirSync(home, { recursive: true }); } catch {}
   const configFile = join(home, "config.json");
@@ -105,6 +106,19 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...CORS });
       res.end(JSON.stringify(await payload()));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/armor/reload") {
+      res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", ...CORS });
+      res.end('{"ok":true}');
+      const bin = [cli, process.env.MAGPIE_CLI, "/Applications/magpie.app/Contents/MacOS/magpie", "/usr/local/bin/magpie", "/opt/homebrew/bin/magpie"]
+        .filter(Boolean)
+        .find((p) => { try { return existsSync(p); } catch { return false; } }) || "magpie";
+      if (spec) {
+        const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+        const cmd = `sleep 0.4; ${q(bin)} plugin off ${q(spec)}; sleep 0.5; ${q(bin)} plugin on ${q(spec)}`;
+        try { spawn("/bin/sh", ["-c", cmd], { detached: true, stdio: "ignore" }).unref(); } catch {}
+      }
       return;
     }
     if (req.method === "POST" && (pathname === "/armor/config" || pathname === "/armor/toggle")) {

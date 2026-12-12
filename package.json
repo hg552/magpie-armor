@@ -1,6 +1,6 @@
 {
   "name": "@maimaimai/opencode-armor-auth",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Armor: prompt-hardening, refusal retry and optional best-of-N selection for authorized red-team and model-evaluation workflows on OpenAI-compatible upstreams.",
   "type": "module",
   "main": "./opencode.mjs",

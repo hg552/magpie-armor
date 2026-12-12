@@ -208,6 +208,7 @@
       </div>
     </div>
     <div class="hero-right">
+      <button class="ghost" id="reload" type="button" title="重载插件并刷新页面">刷新</button>
       <span class="save" id="save"></span>
       <span class="pill" id="pill"><span class="dot"></span><span id="pillText">加载中</span></span>
     </div>
@@ -418,6 +419,38 @@ document.querySelectorAll('.tab').forEach((tab) => {
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab.dataset.tab));
   };
 });
+
+/* 一键重载插件（off/on）后刷新页面，不用硬重启 Magpie */
+$('reload').onclick = async () => {
+  const btn = $('reload');
+  btn.disabled = true;
+  btn.textContent = '刷新中…';
+  try { await fetch('/armor/reload', { method: 'POST' }); } catch {}
+  const started = Date.now();
+  const timer = setInterval(async () => {
+    // 先等旧宿主退出，避免第一个 200 还是旧进程
+    if (Date.now() - started < 2500) return;
+    try {
+      const r = await fetch('/armor/state', { cache: 'no-store' });
+      if (r.ok) {
+        clearInterval(timer);
+        await load();
+        btn.disabled = false;
+        btn.textContent = '刷新';
+        $('save').textContent = '已刷新';
+        setTimeout(() => { $('save').textContent = ''; }, 1400);
+        return;
+      }
+    } catch {}
+    if (Date.now() - started > 30000) {
+      clearInterval(timer);
+      btn.disabled = false;
+      btn.textContent = '刷新';
+      $('save').textContent = '刷新失败';
+      setTimeout(() => { $('save').textContent = ''; }, 2000);
+    }
+  }, 600);
+};
 
 /* switches */
 $('rewrite').onchange = (e) => save({ rewrite: e.target.checked });
