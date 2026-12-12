@@ -1,524 +1,1855 @@
 <!doctype html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Armor 改写</title>
+<title>Armor 设置</title>
 <style>
   :root {
-    color-scheme: light dark;
-    --bg: var(--magpie-bg, #0e1014);
-    --fg: var(--magpie-fg, #e9ebf2);
-    --muted: color-mix(in srgb, var(--fg) 55%, transparent);
-    --faint: color-mix(in srgb, var(--fg) 38%, transparent);
-    --line: color-mix(in srgb, var(--fg) 11%, transparent);
-    --line-strong: color-mix(in srgb, var(--fg) 20%, transparent);
-    --surface: color-mix(in srgb, var(--fg) 5%, transparent);
-    --surface-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+    color-scheme: dark;
+    --page-bg: var(--magpie-bg, #0d0e10);
+    --page-fg: var(--magpie-fg, #e7e8ec);
+
+    --surface: #15161a;
+    --surface-raised: #191a1f;
+    --surface-hover: #202126;
+
+    --line: rgba(255, 255, 255, .075);
+    --line-strong: rgba(255, 255, 255, .14);
+    --muted: rgba(231, 232, 236, .62);
+    --faint: rgba(231, 232, 236, .42);
+
     --accent: var(--magpie-accent, #8b7cff);
-    --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-    --green: #34c759;
-    --radius: 14px;
+    --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+
+    --success: #4fc27a;
+    --danger: #ef7979;
+    --warning: #d8ac66;
+
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; }
+
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --page-bg: var(--magpie-bg, #f5f5f7);
+      --page-fg: var(--magpie-fg, #1d1e22);
+
+      --surface: #ffffff;
+      --surface-raised: #f8f8fa;
+      --surface-hover: #f0f0f3;
+
+      --line: rgba(26, 27, 31, .1);
+      --line-strong: rgba(26, 27, 31, .17);
+      --muted: rgba(29, 30, 34, .62);
+      --faint: rgba(29, 30, 34, .44);
+
+      --accent: var(--magpie-accent, #705ee0);
+      --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+
+      --success: #16864a;
+      --danger: #c54747;
+      --warning: #9a681b;
+    }
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    scrollbar-color: var(--line-strong) transparent;
+    scrollbar-width: thin;
+  }
+
+  html,
   body {
-    font: 13.5px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    background:
-      radial-gradient(900px 480px at 12% -12%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 62%),
-      radial-gradient(700px 420px at 100% 0%, color-mix(in srgb, #3ec7d8 6%, transparent), transparent 60%),
-      var(--bg);
-    color: var(--fg);
+    min-height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background: var(--page-bg);
+    color: var(--page-fg);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  button { font: inherit; color: inherit; }
-  .app { max-width: 900px; margin: 0 auto; padding: 30px 24px 56px; }
 
-  /* header */
-  .hero { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
-  .brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
-  .logo {
-    width: 44px; height: 44px; border-radius: 13px; flex: none;
-    display: grid; place-items: center;
-    background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #fff 8%), color-mix(in srgb, var(--accent) 55%, #1a1440));
-    box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 28%, transparent), inset 0 1px 0 rgba(255,255,255,.28);
-    color: #fff;
+  button,
+  input {
+    font: inherit;
   }
-  .logo svg { width: 23px; height: 23px; display: block; }
-  .brand h1 { margin: 0; font-size: 21px; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; }
-  .brand .sub { margin: 3px 0 0; color: var(--muted); font-size: 12px; letter-spacing: .01em; }
-  .hero-right { display: flex; align-items: center; gap: 10px; flex: none; }
-  .save { color: var(--muted); font-size: 11.5px; min-width: 46px; text-align: right; transition: opacity .2s; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    height: 30px; padding: 0 12px; border-radius: 999px;
-    border: 1px solid var(--line); background: var(--surface);
-    font-size: 12px; color: var(--muted); white-space: nowrap;
-  }
-  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background .2s, box-shadow .2s; }
-  .pill.on { color: var(--fg); border-color: color-mix(in srgb, var(--green) 32%, transparent); background: color-mix(in srgb, var(--green) 9%, transparent); }
-  .pill.on .dot { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 15%, transparent); }
 
-  /* tabs */
-  .tabs {
-    display: inline-flex; gap: 3px; padding: 3px; margin-bottom: 16px;
-    border: 1px solid var(--line); border-radius: 11px; background: var(--surface);
+  button {
+    color: inherit;
+    -webkit-tap-highlight-color: transparent;
   }
-  .tab {
-    appearance: none; border: 0; background: transparent; color: var(--muted);
-    padding: 7px 13px; border-radius: 8px; font-size: 12.5px; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 7px; transition: background .15s, color .15s;
-  }
-  .tab:hover { color: var(--fg); }
-  .tab.active { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
-  .badge {
-    font-size: 10.5px; line-height: 1; padding: 3px 6px; border-radius: 999px;
-    background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--muted);
-  }
-  .tab.active .badge { background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 78%, var(--fg)); }
 
-  /* panels & cards */
-  .panel { display: none; }
-  .panel.active { display: block; animation: rise .18s ease; }
-  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-  .card {
-    position: relative; border: 1px solid var(--line); border-radius: var(--radius);
-    background: color-mix(in srgb, var(--bg) 55%, transparent);
-    padding: 17px 18px;
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+    outline-offset: 2px;
   }
-  .card + .card, .grid2 + .card, .card + .grid2 { margin-top: 12px; }
-  .grid2 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr); gap: 12px; }
-  @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } .app { padding: 22px 16px 40px; } }
-  .card-title { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
-  .card-sub { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
-  .card-hint { color: var(--faint); font-size: 11.5px; line-height: 1.55; margin: 10px 0 0; }
-  .switch-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-  .switch-card .left { min-width: 0; }
 
-  /* switch */
-  .switch { position: relative; display: inline-flex; flex: none; cursor: pointer; }
-  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-  .switch .track {
-    width: 42px; height: 24px; border-radius: 999px; border: 1px solid var(--line-strong);
-    background: var(--surface); transition: background .18s, border-color .18s;
+  button:disabled {
+    cursor: wait;
+    opacity: .55;
   }
-  .switch .knob {
-    position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
-    background: color-mix(in srgb, var(--fg) 42%, transparent);
-    transition: transform .18s cubic-bezier(.3,.9,.4,1.2), background .18s;
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    width: min(980px, 100%);
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: 22px 24px 22px;
+  }
+
+  .app::after {
+    display: block;
+    width: 100%;
+    height: 13px;
+    margin-top: auto;
+    border-top: 1px solid var(--line);
+    content: "";
     pointer-events: none;
   }
-  .switch input:checked + .track { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
-  .switch input:checked ~ .knob, .switch input:checked + .track + .knob { transform: translateX(18px); background: var(--accent); }
-  .switch input:focus-visible + .track { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 
-  /* custom select */
-  .select-wrap { position: relative; margin-top: 12px; }
-  .select {
-    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-strong);
-    background: var(--surface); color: var(--fg); cursor: pointer; text-align: left;
-    transition: border-color .15s, background .15s;
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 36px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
   }
-  .select:hover { background: var(--surface-hover); }
-  .select .value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .select svg { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform .15s; }
-  .select.open svg { transform: rotate(180deg); }
-  .menu {
-    position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 6px);
-    border: 1px solid var(--line-strong); border-radius: 12px; background: color-mix(in srgb, var(--bg) 92%, #fff 8%);
-    box-shadow: 0 18px 50px rgba(0,0,0,.38), 0 2px 8px rgba(0,0,0,.2);
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    color: var(--muted);
+  }
+
+  .mark svg {
+    display: block;
+    width: 20px;
+    height: 20px;
+  }
+
+  .brand-copy {
+    min-width: 0;
+  }
+
+  .brand-title {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.1;
+    font-weight: 650;
+    letter-spacing: -.015em;
+  }
+
+  .brand-subtitle {
+    margin: 2px 0 0;
     overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .menu[hidden] { display: none; }
-  .menu-search { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-bottom: 1px solid var(--line); color: var(--muted); }
-  .menu-search svg { width: 13px; height: 13px; flex: none; }
-  .menu-search input {
-    width: 100%; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; padding: 0;
-  }
-  .menu-list { max-height: 250px; overflow: auto; padding: 4px; }
-  .opt {
-    width: 100%; display: flex; flex-direction: column; gap: 1px; align-items: flex-start;
-    border: 0; background: transparent; padding: 8px 9px; border-radius: 8px; cursor: pointer; text-align: left;
-  }
-  .opt:hover { background: var(--surface-hover); }
-  .opt.picked { background: var(--accent-soft); }
-  .opt { position: relative; padding-right: 64px; }
-  .opt .name { font-size: 12.5px; }
-  .opt .id { font-size: 10.5px; color: var(--faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .opt .tag { position: absolute; right: 9px; top: 9px; font-size: 9.5px; line-height: 1; padding: 3px 6px; border-radius: 999px; }
-  .opt .tag.armor { color: color-mix(in srgb, var(--accent) 78%, var(--fg)); background: var(--accent-soft); }
-  .opt .tag.raw { color: var(--muted); background: color-mix(in srgb, var(--fg) 8%, transparent); }
-  .menu-group { padding: 8px 9px 3px; font-size: 10px; letter-spacing: .06em; color: var(--faint); }
-  .empty { padding: 22px 12px; text-align: center; color: var(--faint); font-size: 12px; }
 
-  /* model list */
-  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .search {
-    flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0;
-    border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); padding: 8px 10px; color: var(--muted);
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
   }
-  .search svg { width: 13px; height: 13px; flex: none; }
-  .search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; padding: 0; }
-  .ghost {
-    border: 1px solid transparent; background: transparent; color: var(--muted);
-    border-radius: 8px; padding: 7px 9px; font-size: 12px; cursor: pointer; white-space: nowrap;
-  }
-  .ghost:hover { background: var(--surface-hover); color: var(--fg); }
-  .model-list { border: 1px solid var(--line); border-radius: 11px; overflow: auto; max-height: 372px; }
-  .row {
-    display: flex; align-items: center; gap: 11px; padding: 10px 12px;
-    border-top: 1px solid var(--line); cursor: pointer; transition: background .12s;
-  }
-  .row:first-child { border-top: 0; }
-  .row:hover { background: var(--surface-hover); }
-  .row input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none; }
-  .row .grow { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .row .name { font-size: 12.5px; }
-  .row .id { font-size: 10.5px; color: var(--faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row.all .name { font-weight: 600; }
-  .footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 11.5px; }
-  .footer b { color: var(--fg); font-weight: 600; }
 
-  /* log */
-  .log-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
-  .log-head .title { font-size: 14px; font-weight: 600; }
-  .entry { display: flex; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); }
-  .entry:first-of-type { border-top: 0; }
-  .entry .rail { width: 8px; flex: none; padding-top: 6px; }
-  .entry .rail i { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .entry .body { min-width: 0; flex: 1; }
-  .entry .meta { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; color: var(--faint); font-size: 10.5px; margin-bottom: 4px; }
-  .chip { font-size: 10px; padding: 2px 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
-  .entry .orig { color: var(--muted); white-space: pre-wrap; word-break: break-word; }
-  .entry .rew { margin-top: 3px; white-space: pre-wrap; word-break: break-word; }
-  .entry .arrow { color: var(--accent); margin-right: 5px; }
-  .muted { color: var(--muted); }
-  .hidden { display: none !important; }
+  .save-status {
+    min-width: 48px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: right;
+  }
+
+  .save-status.error {
+    color: var(--danger);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .status-pill .dot {
+    width: 6px;
+    height: 6px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+
+  .status-pill.on {
+    border-color: color-mix(in srgb, var(--success) 45%, var(--line));
+    color: var(--page-fg);
+  }
+
+  .status-pill.on .dot {
+    background: var(--success);
+  }
+
+  .status-pill.off .dot {
+    background: var(--warning);
+  }
+
+  .icon-button {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: transparent;
+    cursor: pointer;
+    transition:
+      background-color .12s ease,
+      border-color .12s ease,
+      color .12s ease;
+  }
+
+  .icon-button:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-hover);
+  }
+
+  .icon-button svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    color: var(--muted);
+  }
+
+  .icon-button.loading svg {
+    animation: spin .8s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 17px;
+    margin: 13px 0 15px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 0 0 7px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 12px;
+    white-space: nowrap;
+    transition:
+      border-color .12s ease,
+      color .12s ease;
+  }
+
+  .tab:hover {
+    color: var(--page-fg);
+  }
+
+  .tab.active {
+    border-bottom-color: var(--accent);
+    color: var(--page-fg);
+  }
+
+  .tab-count {
+    min-width: 17px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--faint);
+    font-size: 10px;
+    line-height: 1.2;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tab.active .tab-count {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .panel {
+    display: none;
+    min-width: 0;
+  }
+
+  .panel.active {
+    display: block;
+  }
+
+  .settings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.04fr) minmax(270px, .96fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  .stack {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .surface {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .surface-pad {
+    padding: 14px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .eyebrow {
+    margin: 0 0 4px;
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: .09em;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.25;
+    font-weight: 620;
+    letter-spacing: -.01em;
+  }
+
+  .section-note {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .setting-list {
+    margin-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    min-height: 52px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .setting-row:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .setting-copy {
+    min-width: 0;
+  }
+
+  .setting-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 560;
+  }
+
+  .setting-hint {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  .toggle {
+    position: relative;
+    width: 34px;
+    height: 20px;
+    flex: none;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface-raised);
+    cursor: pointer;
+    transition:
+      background-color .15s ease,
+      border-color .15s ease;
+  }
+
+  .toggle::after {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--muted);
+    content: "";
+    transition:
+      background-color .15s ease,
+      transform .15s ease;
+  }
+
+  .toggle[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+    background: var(--accent-soft);
+  }
+
+  .toggle[aria-pressed="true"]::after {
+    transform: translateX(14px);
+    background: var(--accent);
+  }
+
+  .toggle[aria-pressed="false"]:hover {
+    background: var(--surface-hover);
+  }
+
+  .picker {
+    position: relative;
+    margin-top: 12px;
+  }
+
+  .picker-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 35px;
+    padding: 6px 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    cursor: pointer;
+    text-align: left;
+    transition:
+      background-color .12s ease,
+      border-color .12s ease;
+  }
+
+  .picker-trigger:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-hover);
+  }
+
+  .picker-value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .picker-chevron {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--muted);
+    transition: transform .15s ease;
+  }
+
+  .picker-trigger[aria-expanded="true"] .picker-chevron {
+    transform: rotate(180deg);
+  }
+
+  .picker-menu {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 5px);
+    right: 0;
+    left: 0;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-radius: 9px;
+    background: var(--surface-raised);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .28);
+  }
+
+  .picker-menu[hidden] {
+    display: none;
+  }
+
+  .picker-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  .picker-search svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+
+  .picker-search input {
+    width: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--page-fg);
+    font-size: 12px;
+  }
+
+  .picker-search input::placeholder,
+  .search-field input::placeholder {
+    color: var(--faint);
+  }
+
+  .picker-options {
+    max-height: 250px;
+    overflow: auto;
+    padding: 4px;
+    overscroll-behavior: contain;
+  }
+
+  .picker-group {
+    padding: 7px 7px 3px;
+    color: var(--faint);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+
+  .model-option {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    width: 100%;
+    padding: 6px 52px 6px 7px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color .12s ease;
+  }
+
+  .model-option:hover {
+    background: var(--surface-hover);
+  }
+
+  .model-option.selected {
+    background: var(--accent-soft);
+  }
+
+  .model-option-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .model-option-id,
+  .mono {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--faint);
+    font: 10px/1.35 var(--mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .model-kind {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--page-fg) 8%, transparent);
+    color: var(--muted);
+    font-size: 9px;
+  }
+
+  .model-kind.armor {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .picker-empty,
+  .empty-state {
+    padding: 18px 10px;
+    color: var(--faint);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .model-note {
+    min-height: 17px;
+    margin: 7px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  .model-note.warning {
+    color: var(--warning);
+  }
+
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 12px;
+  }
+
+  .stat {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+    min-height: 36px;
+    padding: 8px 9px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--surface-raised);
+  }
+
+  .stat-value {
+    display: block;
+    flex: none;
+    font-size: 15px;
+    font-weight: 620;
+    line-height: 1;
+    letter-spacing: -.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-label {
+    min-width: 0;
+    margin-top: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .surface-action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 11px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .stat-grid + .surface-action {
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  .text-button,
+  .quiet-button {
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 11px;
+    transition:
+      background-color .12s ease,
+      border-color .12s ease,
+      color .12s ease;
+  }
+
+  .text-button {
+    padding: 6px 9px;
+  }
+
+  .quiet-button {
+    padding: 5px 8px;
+  }
+
+  .text-button:hover,
+  .quiet-button:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-hover);
+    color: var(--page-fg);
+  }
+
+  .route-summary {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  .route-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .route-summary-row + .route-summary-row {
+    margin-top: 7px;
+  }
+
+  .route-label {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .route-value {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 10px;
+  }
+
+  .panel-header p {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .panel-header-side {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+
+  .search-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 32px;
+    flex: 1;
+    padding: 6px 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    color: var(--muted);
+  }
+
+  .search-field svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+
+  .search-field input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--page-fg);
+    font-size: 12px;
+  }
+
+  .toolbar-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  .model-list {
+    max-height: 430px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+
+  .model-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    padding: 7px 10px;
+    border-top: 1px solid var(--line);
+    cursor: pointer;
+    transition: background-color .12s ease;
+  }
+
+  .model-row:first-child {
+    border-top: 0;
+  }
+
+  .model-row:hover {
+    background: var(--surface-hover);
+  }
+
+  .model-row input {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    flex: none;
+    accent-color: var(--accent);
+  }
+
+  .model-row-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .model-row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .model-row-id {
+    overflow: hidden;
+    color: var(--faint);
+    font: 10px/1.35 var(--mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .model-row-badge {
+    flex: none;
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10px;
+  }
+
+  .model-row-badge.neutral {
+    background: color-mix(in srgb, var(--page-fg) 8%, transparent);
+    color: var(--muted);
+  }
+
+  .list-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .list-footer strong {
+    color: var(--page-fg);
+    font-weight: 600;
+  }
+
+  #targetSaveStatus.error {
+    color: var(--danger);
+  }
+
+  .claude-note {
+    margin: 0 0 11px;
+    padding: 8px 10px;
+    border-left: 2px solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .log-surface {
+    padding: 0 14px;
+  }
+
+  .log-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .log-title {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .log-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .log-list {
+    max-height: 560px;
+    overflow: auto;
+  }
+
+  .log-entry {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .log-entry:last-child {
+    border-bottom: 0;
+  }
+
+  .log-rail {
+    width: 6px;
+    height: 6px;
+    margin-top: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .log-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 15px;
+    color: var(--faint);
+    font-size: 10px;
+  }
+
+  .log-chip {
+    max-width: 220px;
+    overflow: hidden;
+    padding: 2px 5px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font: 10px/1.2 var(--mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .log-flow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+    gap: 6px;
+    align-items: start;
+    margin-top: 5px;
+  }
+
+  .log-text {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font: 11px/1.45 var(--mono);
+    overflow-wrap: anywhere;
+  }
+
+  .log-text.rewritten {
+    color: var(--page-fg);
+  }
+
+  .log-arrow {
+    color: var(--accent);
+    text-align: center;
+  }
+
+  .state-view {
+    padding: 48px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .state-view p {
+    margin: 0;
+  }
+
+  .state-view .quiet-button {
+    margin-top: 12px;
+  }
+
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 20;
+    max-width: min(360px, calc(100vw - 40px));
+    padding: 9px 11px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+    color: var(--page-fg);
+    font-size: 12px;
+  }
+
+  .toast.error {
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+    color: var(--danger);
+  }
+
+  .toast[hidden] {
+    display: none;
+  }
+
+  @media (max-width: 819px) {
+    .settings-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .app {
+      padding: 18px 14px 20px;
+    }
+
+    .topbar {
+      align-items: flex-start;
+    }
+
+    .header-actions {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    .save-status {
+      order: 3;
+      width: 100%;
+    }
+
+    .tabs {
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .panel-header {
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .toolbar {
+      align-items: stretch;
+      flex-wrap: wrap;
+    }
+
+    .search-field {
+      flex-basis: 100%;
+    }
+
+    .log-flow {
+      grid-template-columns: 1fr;
+      gap: 2px;
+    }
+
+    .log-arrow {
+      display: none;
+    }
+
+    .log-text.rewritten::before {
+      color: var(--accent);
+      content: "→ ";
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: .01ms !important;
+    }
+  }
 </style>
 </head>
 <body>
 <div class="app">
-  <header class="hero">
+  <header class="topbar">
     <div class="brand">
-      <div class="logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3l7 3v5.2c0 4.2-2.9 7.6-7 9.8-4.1-2.2-7-5.6-7-9.8V6l7-3z"/>
-          <path d="M9.2 12.1l1.9 1.9 3.8-4.1"/>
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.25 18.5 6v5.03c0 4.05-2.55 7.42-6.5 9.72-3.95-2.3-6.5-5.67-6.5-9.72V6L12 3.25Z"/>
+          <path d="m9.2 12.05 1.85 1.85 3.8-4.05"/>
         </svg>
-      </div>
-      <div>
-        <h1>Armor</h1>
-        <p class="sub">模型级改写 · 拒绝恢复</p>
+      </span>
+      <div class="brand-copy">
+        <h1 class="brand-title">Armor</h1>
+        <p class="brand-subtitle">模型级改写 · 拒绝恢复</p>
       </div>
     </div>
-    <div class="hero-right">
-      <button class="ghost" id="reload" type="button" title="重载插件并刷新页面">刷新</button>
-      <span class="save" id="save"></span>
-      <span class="pill" id="pill"><span class="dot"></span><span id="pillText">加载中</span></span>
+    <div class="header-actions">
+      <span class="save-status" id="saveStatus" aria-live="polite"></span>
+      <span class="status-pill" id="liveStatus"><span class="dot" aria-hidden="true"></span><span id="liveStatusText">连接中</span></span>
+      <button class="icon-button" id="reload" type="button" aria-label="重载插件" title="重载插件">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 11a8.1 8.1 0 0 0-14-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 14 4.9L20 16"/><path d="M20 20v-4h-4"/>
+        </svg>
+        <span class="sr-only" id="reloadLabel">重载插件</span>
+      </button>
     </div>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="settings" role="tab">设置</button>
-    <button class="tab" data-tab="models" role="tab">生效模型 <span class="badge" id="modelBadge">0</span></button>
-    <button class="tab" data-tab="claude" role="tab">Claude 链路 <span class="badge" id="claudeBadge">自动</span></button>
-    <button class="tab" data-tab="log" role="tab">改写记录 <span class="badge" id="logBadge">0</span></button>
-  </nav>
+  <div id="loadingState" class="state-view" style="margin-top:16px"><p>正在读取 Armor 设置…</p></div>
+  <div id="errorState" class="state-view" style="margin-top:16px" hidden>
+    <p id="errorMessage">无法连接本地服务。</p>
+    <button class="quiet-button" id="retry" type="button">重试</button>
+  </div>
 
-  <main>
-    <section class="panel active" data-panel="settings">
-      <div class="card switch-card">
-        <div class="left">
-          <div class="card-title">改写开关</div>
-          <div class="card-sub">首轮被拒或出错时，改写请求并重试一次</div>
-        </div>
-        <label class="switch"><input type="checkbox" id="rewrite"><span class="track"></span><span class="knob"></span></label>
-      </div>
+  <div id="appContent" hidden>
+    <nav class="tabs" role="tablist" aria-label="Armor 设置区域">
+      <button class="tab active" id="tab-settings" data-tab="settings" role="tab" aria-controls="panel-settings" aria-selected="true" type="button">设置</button>
+      <button class="tab" id="tab-models" data-tab="models" role="tab" aria-controls="panel-models" aria-selected="false" type="button">生效模型 <span class="tab-count" id="modelBadge">0</span></button>
+      <button class="tab" id="tab-claude" data-tab="claude" role="tab" aria-controls="panel-claude" aria-selected="false" type="button">Claude 链路 <span class="tab-count" id="claudeBadge">自动</span></button>
+      <button class="tab" id="tab-log" data-tab="log" role="tab" aria-controls="panel-log" aria-selected="false" type="button">改写记录 <span class="tab-count" id="logBadge">0</span></button>
+    </nav>
 
-      <div class="grid2">
-        <div class="card">
-          <div class="card-title">改写模型</div>
-          <div class="card-sub">生成改写文本的模型</div>
-          <div class="select-wrap">
-            <button class="select" id="modelTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">
-              <span class="value" id="modelLabel">选择模型</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
-            </button>
-            <div class="menu" id="modelMenu" hidden>
-              <div class="menu-search">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                <input id="modelSearch" placeholder="搜索模型…" autocomplete="off">
+    <main>
+      <section class="panel active" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings">
+        <div class="settings-grid">
+          <div class="stack">
+            <section class="surface surface-pad">
+              <div class="section-head">
+                <div>
+                  <p class="eyebrow">Behavior</p>
+                  <h2>请求改写</h2>
+                  <p class="section-note">首轮被拒或出错时，改写请求并重试一次。</p>
+                </div>
               </div>
-              <div class="menu-list" id="modelOptions"></div>
-            </div>
+              <div class="setting-list">
+                <div class="setting-row">
+                  <div class="setting-copy"><span class="setting-label" id="rewriteLabel">改写开关</span><span class="setting-hint">控制 Armor 是否介入请求。</span></div>
+                  <button class="toggle" id="rewriteToggle" type="button" role="switch" aria-labelledby="rewriteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换改写</span></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><span class="setting-label" id="showRewriteLabel">显示改写文本</span><span class="setting-hint">在答案前显示本次改写结果。</span></div>
+                  <button class="toggle" id="showRewriteToggle" type="button" role="switch" aria-labelledby="showRewriteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换答案前缀</span></button>
+                </div>
+              </div>
+            </section>
+
+            <section class="surface surface-pad">
+              <p class="eyebrow">Rewriter</p>
+              <h2>改写模型</h2>
+              <p class="section-note">用哪个模型生成改写后的请求。</p>
+              <div class="picker" id="modelPicker">
+                <button class="picker-trigger" id="modelTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="picker-value" id="modelLabel">选择模型</span>
+                  <svg class="picker-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="picker-menu" id="modelMenu" hidden>
+                  <div class="picker-search">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <input id="modelSearch" type="search" placeholder="搜索模型…" autocomplete="off" aria-label="搜索改写模型">
+                  </div>
+                  <div class="picker-options" id="modelOptions" role="listbox" aria-label="改写模型选项"></div>
+                </div>
+              </div>
+              <p class="model-note" id="modelNote">Armor 模型会使用已注入的改写上下文。</p>
+            </section>
           </div>
-          <p class="card-hint">改写模型优先用 Armor（已注入）；原始上游不注入，敏感请求可能被弱化或拒改。「生效模型」里的 Armor 模型才是被改写的对象。</p>
-        </div>
 
-        <div class="card">
-          <div class="card-title">答案前缀</div>
-          <div class="card-sub">在答案前显示本次改写文本</div>
-          <label class="switch" style="margin-top:14px"><input type="checkbox" id="showRewrite"><span class="track"></span><span class="knob"></span></label>
-        </div>
-      </div>
+          <div class="stack">
+            <section class="surface surface-pad">
+              <p class="eyebrow">Scope</p>
+              <h2>有效模型</h2>
+              <p class="section-note">只有选中的 Armor 模型会进入改写流程。</p>
+              <div class="stat-grid">
+                <div class="stat"><span class="stat-value" id="scopeSelected">0</span><span class="stat-label">已选模型</span></div>
+                <div class="stat"><span class="stat-value" id="scopeTotal">0</span><span class="stat-label">可用模型</span></div>
+              </div>
+              <div class="surface-action"><span>空选择会暂停改写。</span><button class="text-button" id="openModels" type="button">管理模型</button></div>
+            </section>
 
-      <div class="card">
-        <div class="card-title">生效范围</div>
-        <p class="card-hint">只有本插件提供的模型会被拦截改写。要覆盖其他提供商的模型，需要另做网关中间件。</p>
-      </div>
-    </section>
-
-    <section class="panel" data-panel="models">
-      <div class="card">
-        <div class="toolbar">
-          <div class="search">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <input id="search" placeholder="搜索模型…" autocomplete="off">
+            <section class="surface surface-pad">
+              <p class="eyebrow">Claude Route</p>
+              <h2>Claude 链路</h2>
+              <p class="section-note">服务器会自动识别 Claude 系列，也可手动补充模型。</p>
+              <div class="route-summary">
+                <div class="route-summary-row"><span class="route-label">自动匹配</span><span class="route-value" id="autoClaudeSummary">0 个</span></div>
+                <div class="route-summary-row"><span class="route-label">手动指定</span><span class="route-value" id="manualClaudeSummary">0 个</span></div>
+              </div>
+              <div class="surface-action"><span>用于 v31 提示词链路。</span><button class="text-button" id="openClaude" type="button">查看链路</button></div>
+            </section>
           </div>
-          <button class="ghost" id="selectAll" type="button">全选</button>
-          <button class="ghost" id="selectNone" type="button">全不选</button>
         </div>
-        <div class="model-list" id="models"></div>
-        <div class="footer">
-          <span>已选 <b id="targetCount">0</b> / <span id="targetTotal">0</span></span>
-          <span>未选择任何模型时不做改写</span>
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="panel" data-panel="claude">
-      <div class="card">
-        <div class="card-title">强制 Claude v31 链路</div>
-        <div class="card-sub">名字不含 claude / haiku / sonnet / opus / fable 的模型，勾选后也走 v31 提示词、软化、预填，并跳过通用 per-turn tail。</div>
-        <div class="model-list" id="claudeModelsList"></div>
-        <div class="footer">
-          <span>已强制 <b id="claudeCount">0</b> 个</span>
-          <span><button class="ghost" id="claudeAll" type="button">全选</button> <button class="ghost" id="claudeNone" type="button">清空</button></span>
+      <section class="panel" id="panel-models" data-panel="models" role="tabpanel" aria-labelledby="tab-models" hidden>
+        <div class="panel-header">
+          <div><p class="eyebrow">Targets</p><h2>生效模型</h2><p>选择 Armor 拦截并改写的模型。</p></div>
+          <span class="panel-header-side" id="targetSaveHint">更改自动保存</span>
         </div>
-        <p class="card-hint">自动识别仍然生效；这里用于把名字不含关键词的模型强制切到 v31，或补充自动识别的结果。未勾选时保持自动。</p>
-      </div>
-    </section>
+        <section class="surface surface-pad">
+          <div class="toolbar">
+            <label class="search-field" for="targetSearch">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="targetSearch" type="search" placeholder="搜索模型…" autocomplete="off">
+            </label>
+            <div class="toolbar-actions"><button class="quiet-button" id="selectAll" type="button">全选</button><button class="quiet-button" id="selectNone" type="button">清空</button></div>
+          </div>
+          <div class="model-list" id="targetList" role="group" aria-label="有效模型列表"></div>
+          <div class="list-footer"><span>已选 <strong id="targetCount">0</strong> / <span id="targetTotal">0</span></span><span id="targetSaveStatus" aria-live="polite"></span></div>
+        </section>
+      </section>
 
-    <section class="panel" data-panel="log">
-      <div class="card">
-        <div class="log-head">
-          <span class="title">最近改写</span>
-          <span class="muted" id="cacheStat">缓存 0 条</span>
+      <section class="panel" id="panel-claude" data-panel="claude" role="tabpanel" aria-labelledby="tab-claude" hidden>
+        <div class="panel-header">
+          <div><p class="eyebrow">Route</p><h2>Claude 链路</h2><p>手动指定模型使用 Claude v31 路由。</p></div>
+          <span class="panel-header-side" id="claudeSelectionHint">自动识别仍然生效</span>
         </div>
-        <div id="log"></div>
-      </div>
-    </section>
-  </main>
+        <section class="surface surface-pad">
+          <p class="claude-note">服务器会自动应用包含 Claude、Haiku、Sonnet、Opus 或 Fable 的模型。下面的复选框用于把其他模型强制切到 v31。</p>
+          <div class="toolbar">
+            <label class="search-field" for="claudeSearch">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="claudeSearch" type="search" placeholder="搜索模型…" autocomplete="off">
+            </label>
+            <div class="toolbar-actions"><button class="quiet-button" id="claudeAll" type="button">全选</button><button class="quiet-button" id="claudeNone" type="button">清空</button></div>
+          </div>
+          <div class="model-list" id="claudeList" role="group" aria-label="Claude 路由模型列表"></div>
+          <div class="list-footer"><span>已手动指定 <strong id="claudeCount">0</strong> 个</span><span>自动匹配 <strong id="claudeAutoCount">0</strong> 个</span></div>
+        </section>
+      </section>
+
+      <section class="panel" id="panel-log" data-panel="log" role="tabpanel" aria-labelledby="tab-log" hidden>
+        <div class="panel-header">
+          <div><p class="eyebrow">History</p><h2>改写记录</h2><p>最近 20 条改写请求。</p></div>
+          <span class="panel-header-side" id="logHeaderCache">缓存 0 条</span>
+        </div>
+        <section class="surface log-surface">
+          <div class="log-header"><span class="log-title">最近改写</span><div class="log-tools"><span id="logCache">缓存 0 条</span><button class="quiet-button" id="logRefresh" type="button">刷新</button></div></div>
+          <div class="log-list" id="logList"></div>
+        </section>
+      </section>
+    </main>
+  </div>
 </div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script>
-let S = { config: {}, models: [], targets: [], cache: 0, log: [] };
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fmt = (ts) => { try { return new Date(ts).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+(function () {
+  'use strict';
 
-function cfg() { return S.config || {}; }
-function targets() { return Array.isArray(cfg().targets) ? cfg().targets : ['*']; }
-function isAll() { return targets().includes('*'); }
-function rewriter() { return cfg().rewriterModel || (S.models[0] && S.models[0].id) || ''; }
-function claudeList() { const l = cfg().claudeModels; return Array.isArray(l) ? l : []; }
-
-function renderHeader() {
-  const on = cfg().rewrite !== false && (isAll() ? S.targets.length : targets().length) > 0;
-  $('pill').className = 'pill' + (on ? ' on' : '');
-  $('pillText').textContent = on ? '改写中' : '已停用';
-  $('rewrite').checked = cfg().rewrite !== false;
-  $('showRewrite').checked = cfg().showRewrite !== false;
-  $('modelBadge').textContent = String(isAll() ? S.targets.length : targets().length);
-  $('logBadge').textContent = String((S.log || []).length);
-  const model = S.models.find((m) => m.id === rewriter());
-  $('modelLabel').textContent = model ? model.label : (rewriter() || '选择模型');
-}
-
-function renderMenu() {
-  const q = $('modelSearch').value.trim().toLowerCase();
-  const current = rewriter();
-  const armorOf = (m) => m.armor === true || String(m.id || '').startsWith('armor/');
-  const bareOf = (m) => m.bare || String(m.id || '').replace(/^armor\//, '').replace(/\//g, '-');
-  const matching = S.models.filter((m) => !q || (m.id + ' ' + m.label).toLowerCase().includes(q));
-  const armor = matching.filter(armorOf);
-  const targetIds = new Set(S.targets.map((t) => t.id));
-  // 原始上游默认不展示与 Armor 重复的条目；当前选中的原始改写器保留，避免下拉框对不上值。
-  const raw = matching.filter((m) => !armorOf(m) && (!targetIds.has(bareOf(m)) || m.id === current));
-  const opt = (m) =>
-    '<button type="button" class="opt' + (m.id === current ? ' picked' : '') + '" data-id="' + esc(m.id) + '">' +
-    '<span class="name">' + esc(m.label) + '</span><span class="id">' + esc(m.id) + '</span>' +
-    '<span class="tag ' + (armorOf(m) ? 'armor' : 'raw') + '">' + (armorOf(m) ? 'Armor' : '原始') + '</span></button>';
-  let html = '';
-  if (armor.length) html += '<div class="menu-group">Armor（已注入）</div>' + armor.map(opt).join('');
-  html += '<div class="menu-group">原始上游（仅备用，不注入）</div>' + (raw.map(opt).join('') || '<div class="empty">没有额外的原始模型</div>');
-  $('modelOptions').innerHTML = html;
-}
-
-function renderModels() {
-  const q = $('search').value.trim().toLowerCase();
-  const all = isAll();
-  const chosen = targets();
-  const list = S.targets.filter((m) => !q || (m.id + ' ' + m.label).toLowerCase().includes(q));
-  let html = '<label class="row all"><input type="checkbox" data-all' + (all ? ' checked' : '') + '><span class="grow"><span class="name">全部模型</span><span class="id">' + S.targets.length + ' 个模型</span></span></label>';
-  html += list.map((m) => {
-    const checked = all || chosen.includes(m.id);
-    return '<label class="row"><input type="checkbox" data-id="' + esc(m.id) + '"' + (checked ? ' checked' : '') + '><span class="grow"><span class="name">' + esc(m.label) + '</span><span class="id">' + esc(m.id) + '</span></span></label>';
-  }).join('');
-  if (!list.length) html += '<div class="empty">没有匹配的模型</div>';
-  $('models').innerHTML = html;
-  $('targetCount').textContent = String(all ? S.targets.length : chosen.length);
-  $('targetTotal').textContent = String(S.targets.length);
-}
-
-function renderClaude() {
-  const chosen = claudeList();
-  const auto = (id) => /claude|haiku|sonnet|opus|fable/i.test(String(id || ''));
-  const rows = S.targets.map((m) => (
-    '<label class="row"><input type="checkbox" data-id="' + esc(m.id) + '"' + (chosen.includes(m.id) ? ' checked' : '') + '>' +
-    '<span class="grow"><span class="name">' + esc(m.label) + '</span><span class="id">' + esc(m.id) + '</span></span>' +
-    (auto(m.id) ? '<span class="chip">自动</span>' : '') + '</label>'
-  )).join('') || '<div class="empty">本插件没有可用模型</div>';
-  $('claudeModelsList').innerHTML = rows;
-  $('claudeCount').textContent = String(chosen.length);
-  $('claudeBadge').textContent = chosen.length ? String(chosen.length) : '自动';
-}
-
-function renderLog() {
-  const rows = S.log || [];
-  $('cacheStat').textContent = '缓存 ' + (S.cache || 0) + ' 条';
-  $('log').innerHTML = rows.map((x) =>
-    '<div class="entry"><div class="rail"><i></i></div><div class="body">' +
-    '<div class="meta"><span>' + fmt(x.ts) + '</span><span class="chip">' + esc(x.model || '') + '</span></div>' +
-    '<div class="orig">' + esc(x.original || '') + '</div>' +
-    '<div class="rew"><span class="arrow">→</span>' + esc(x.rewritten || '') + '</div></div></div>'
-  ).join('') || '<div class="empty">还没有改写记录。触发一次拒绝后，这里会出现原文与改写结果。</div>';
-}
-
-function render() { renderHeader(); renderMenu(); renderModels(); renderClaude(); renderLog(); }
-
-async function load() {
-  try {
-    const res = await fetch('/armor/state', { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    S = await res.json();
-    if (!S || typeof S !== 'object') throw new Error('空响应');
-    if (!Array.isArray(S.models)) S.models = [];
-    if (!Array.isArray(S.targets)) S.targets = [];
-    if (!S.config || typeof S.config !== 'object') S.config = {};
-    if (!Array.isArray(S.log)) S.log = [];
-    render();
-  } catch (e) {
-    $('pill').className = 'pill';
-    $('pillText').textContent = '连接失败';
-    $('modelLabel').textContent = '选择模型';
-    $('models').innerHTML = '';
-    $('claudeModelsList').innerHTML = '';
-    $('claudeCount').textContent = '0';
-    $('claudeBadge').textContent = '自动';
-    $('log').innerHTML = '<div class="empty">无法连接本地服务：' + esc(e && e.message || e) + '<br><button class="ghost" type="button" onclick="load()">重试</button></div>';
-  }
-}
-async function save(patch) {
-  $('save').textContent = '保存中…';
-  S = await (await fetch('/armor/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })).json();
-  render();
-  $('save').textContent = '已保存';
-  clearTimeout(window.__saveTimer);
-  window.__saveTimer = setTimeout(() => { $('save').textContent = ''; }, 1400);
-}
-
-/* tabs */
-document.querySelectorAll('.tab').forEach((tab) => {
-  tab.onclick = () => {
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
-    document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab.dataset.tab));
+  const state = {
+    config: {},
+    models: [],
+    targets: [],
+    cache: 0,
+    log: [],
+    activeTab: 'settings',
+    targetQuery: '',
+    claudeQuery: '',
+    modelQuery: '',
+    loaded: false,
+    saveQueue: Promise.resolve(),
+    pendingPatch: {},
+    saveTimer: null,
+    toastTimer: null,
+    reloadTimer: null
   };
-});
 
-/* 一键重载插件（off/on）后刷新页面，不用硬重启 Magpie */
-$('reload').onclick = async () => {
-  const btn = $('reload');
-  btn.disabled = true;
-  btn.textContent = '刷新中…';
-  try { await fetch('/armor/reload', { method: 'POST' }); } catch {}
-  const started = Date.now();
-  const timer = setInterval(async () => {
-    // 先等旧宿主退出，避免第一个 200 还是旧进程
-    if (Date.now() - started < 2500) return;
+  const $ = (id) => document.getElementById(id);
+  const text = (value) => value == null ? '' : String(value);
+  const uniqueStrings = (value, fallback) => Array.isArray(value) ? [...new Set(value.map(text))] : fallback;
+
+  function modelId(model) { return text(model && model.id); }
+  function modelBare(model) {
+    if (model && model.bare != null && text(model.bare)) return text(model.bare);
+    return modelId(model).replace(/^armor\//i, '').replace(/\//g, '-');
+  }
+  function modelLabel(model) { return text(model && (model.label || model.id)) || '未命名模型'; }
+  function isArmor(model) {
+    return !!(model && (model.armor === true || /^armor\//i.test(modelId(model))));
+  }
+  function isAutoClaude(model) {
+    return /claude|haiku|sonnet|opus|fable/i.test(modelId(model) + ' ' + modelBare(model));
+  }
+  function selectedTargetIds() {
+    const configured = uniqueStrings(state.config.targets, ['*']);
+    return configured.includes('*') ? state.targets.map((model) => text(model.id)) : configured;
+  }
+  function hasAllTargets() { return uniqueStrings(state.config.targets, ['*']).includes('*'); }
+  function manualClaudeIds() { return uniqueStrings(state.config.claudeModels, []); }
+  function selectedCount() { return hasAllTargets() ? state.targets.length : selectedTargetIds().length; }
+  function visibleTargets() {
+    const query = state.targetQuery.trim().toLowerCase();
+    return state.targets.filter((model) => !query || (modelId(model) + ' ' + modelLabel(model)).toLowerCase().includes(query));
+  }
+  function visibleClaudeTargets() {
+    const query = state.claudeQuery.trim().toLowerCase();
+    return state.targets.filter((model) => !query || (modelId(model) + ' ' + modelLabel(model)).toLowerCase().includes(query));
+  }
+  function normalisePayload(payload) {
+    if (!payload || typeof payload !== 'object') throw new Error('响应格式无效');
+    const incoming = payload.config && typeof payload.config === 'object' ? payload.config : {};
+    return {
+      config: {
+        rewrite: incoming.rewrite !== false,
+        showRewrite: incoming.showRewrite !== false,
+        rewriterModel: text(incoming.rewriterModel),
+        targets: uniqueStrings(incoming.targets, ['*']),
+        claudeModels: uniqueStrings(incoming.claudeModels, [])
+      },
+      models: Array.isArray(payload.models) ? payload.models : [],
+      targets: Array.isArray(payload.targets) ? payload.targets : [],
+      cache: Number.isFinite(Number(payload.cache)) ? Number(payload.cache) : 0,
+      log: Array.isArray(payload.log) ? payload.log : []
+    };
+  }
+  function mergeConfig(base, patch) {
+    const next = { ...base, ...patch };
+    if (Array.isArray(next.targets)) next.targets = [...new Set(next.targets.map(text))];
+    if (Array.isArray(next.claudeModels)) next.claudeModels = [...new Set(next.claudeModels.map(text))];
+    return next;
+  }
+  function applyPayload(payload, overlay) {
+    const next = normalisePayload(payload);
+    if (overlay && Object.keys(overlay).length) next.config = mergeConfig(next.config, overlay);
+    state.config = next.config;
+    state.models = next.models;
+    state.targets = next.targets;
+    state.cache = next.cache;
+    state.log = next.log;
+    state.loaded = true;
+    render();
+  }
+  function create(tag, className, content) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content != null) node.textContent = text(content);
+    return node;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function setSaveStatus(value, error) {
+    for (const id of ['saveStatus', 'targetSaveStatus']) {
+      const node = $(id);
+      if (!node) continue;
+      node.textContent = value || '';
+      node.classList.toggle('error', !!error);
+    }
+  }
+  function showToast(message, kind) {
+    const node = $('toast');
+    node.textContent = text(message);
+    node.className = 'toast' + (kind === 'error' ? ' error' : '');
+    node.hidden = false;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { node.hidden = true; }, 3200);
+  }
+  function formatTime(value) {
+    if (value == null || value === '') return '时间未知';
+    let input = value;
+    if (typeof input === 'string' && /^\d{10,}$/.test(input.trim())) input = Number(input);
+    if (typeof input === 'number' && input > 1e9 && input < 1e12) input *= 1000;
+    const date = new Date(input);
+    if (Number.isNaN(date.getTime())) return text(value);
     try {
-      const r = await fetch('/armor/state', { cache: 'no-store' });
-      if (r.ok) {
-        clearInterval(timer);
-        await load();
-        btn.disabled = false;
-        btn.textContent = '刷新';
-        $('save').textContent = '已刷新';
-        setTimeout(() => { $('save').textContent = ''; }, 1400);
+      return date.toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch (_) { return date.toISOString().slice(5, 16).replace('T', ' '); }
+  }
+  function rawField(entry, names) {
+    for (const name of names) {
+      if (entry && entry[name] != null && entry[name] !== '') return entry[name];
+    }
+    return '';
+  }
+  function field(entry, names) {
+    for (const name of names) {
+      if (entry && entry[name] != null && text(entry[name])) return text(entry[name]);
+    }
+    return '';
+  }
+
+  function renderHeader() {
+    const active = state.config.rewrite !== false && state.targets.length > 0 && selectedCount() > 0;
+    const status = $('liveStatus');
+    status.className = 'status-pill ' + (active ? 'on' : 'off');
+    $('liveStatusText').textContent = active ? '改写中' : '已暂停';
+    $('rewriteToggle').setAttribute('aria-pressed', String(state.config.rewrite !== false));
+    $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
+    $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite !== false));
+    $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite !== false));
+    $('modelBadge').textContent = String(selectedCount());
+    $('claudeBadge').textContent = String(manualClaudeIds().length || '自动');
+    $('logBadge').textContent = String(state.log.length);
+  }
+
+  function renderModelPicker() {
+    const current = text(state.config.rewriterModel);
+    const selected = state.models.find((model) => modelId(model) === current || modelBare(model) === current);
+    $('modelLabel').textContent = selected ? modelLabel(selected) : (current || '选择模型');
+    $('modelNote').className = 'model-note' + (current && !selected ? ' warning' : '');
+    $('modelNote').textContent = current && !selected
+      ? '当前保存的模型不在可用列表中：' + current
+      : 'Armor 模型会使用已注入的改写上下文。原始模型不会注入 Armor 上下文。';
+
+    const query = state.modelQuery.trim().toLowerCase();
+    const matching = state.models.filter((model) => !query || (modelId(model) + ' ' + modelLabel(model)).toLowerCase().includes(query));
+    const armor = matching.filter(isArmor);
+    const native = matching.filter((model) => !isArmor(model));
+    const options = $('modelOptions');
+    clear(options);
+    const addGroup = (label, items, kind) => {
+      if (!items.length) return;
+      options.appendChild(create('div', 'picker-group', label));
+      items.forEach((model) => {
+        const option = create('button', 'model-option' + (modelId(model) === current ? ' selected' : ''));
+        option.type = 'button';
+        option.dataset.value = modelId(model);
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', String(modelId(model) === current));
+        option.appendChild(create('span', 'model-option-name', modelLabel(model)));
+        option.appendChild(create('span', 'model-option-id', modelId(model)));
+        option.appendChild(create('span', 'model-kind ' + kind, kind === 'armor' ? 'Armor' : '原始'));
+        options.appendChild(option);
+      });
+    };
+    addGroup('Armor（已注入）', armor, 'armor');
+    addGroup('原始上游', native, 'native');
+    if (!armor.length && !native.length) options.appendChild(create('div', 'picker-empty', state.models.length ? '没有匹配的模型' : '暂无可用模型'));
+  }
+
+  function renderSummary() {
+    const count = selectedCount();
+    $('scopeSelected').textContent = String(count);
+    $('scopeTotal').textContent = String(state.targets.length);
+    $('autoClaudeSummary').textContent = String(state.targets.filter(isAutoClaude).length) + ' 个';
+    $('manualClaudeSummary').textContent = String(manualClaudeIds().length) + ' 个';
+  }
+
+  function makeModelRow(model, checked, badgeText, neutral) {
+    const label = create('label', 'model-row');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.dataset.id = text(model.id);
+    input.checked = !!checked;
+    input.setAttribute('aria-label', modelLabel(model));
+    label.appendChild(input);
+    const copy = create('span', 'model-row-copy');
+    copy.appendChild(create('span', 'model-row-name', modelLabel(model)));
+    copy.appendChild(create('span', 'model-row-id', modelId(model) || modelBare(model)));
+    label.appendChild(copy);
+    if (badgeText) label.appendChild(create('span', 'model-row-badge' + (neutral ? ' neutral' : ''), badgeText));
+    return label;
+  }
+
+  function focusKeyOf(list) {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement) || !list.contains(active)) return null;
+    return active.dataset.all ? '*' : text(active.dataset.id);
+  }
+  function restoreList(list, scroll, key) {
+    list.scrollTop = scroll;
+    if (key == null) return;
+    const next = [...list.querySelectorAll('input')].find((input) => (input.dataset.all ? '*' : text(input.dataset.id)) === key);
+    if (next) next.focus({ preventScroll: true });
+  }
+
+  function renderTargets() {
+    const list = $('targetList');
+    const key = focusKeyOf(list);
+    const scroll = list.scrollTop;
+    clear(list);
+    const all = hasAllTargets();
+    const chosen = new Set(selectedTargetIds());
+    const visible = visibleTargets();
+    if (state.targets.length) {
+      const allRow = makeModelRow({ id: '*', label: '全部模型' }, all, '', true);
+      allRow.querySelector('input').dataset.all = 'true';
+      allRow.querySelector('.model-row-id').textContent = '包含全部 ' + state.targets.length + ' 个模型';
+      list.appendChild(allRow);
+      visible.forEach((model) => list.appendChild(makeModelRow(model, all || chosen.has(text(model.id)))));
+    }
+    if (!state.targets.length) list.appendChild(create('div', 'empty-state', '暂无可用 Armor 模型'));
+    else if (!visible.length) list.appendChild(create('div', 'empty-state', '没有匹配的模型'));
+    $('targetCount').textContent = String(selectedCount());
+    $('targetTotal').textContent = String(state.targets.length);
+    restoreList(list, scroll, key);
+  }
+
+  function renderClaude() {
+    const list = $('claudeList');
+    const key = focusKeyOf(list);
+    const scroll = list.scrollTop;
+    clear(list);
+    const manual = new Set(manualClaudeIds());
+    const visible = visibleClaudeTargets();
+    visible.forEach((model) => {
+      const auto = isAutoClaude(model);
+      list.appendChild(makeModelRow(model, manual.has(text(model.id)), auto ? '自动' : '手动', auto));
+    });
+    if (!state.targets.length) list.appendChild(create('div', 'empty-state', '暂无可用模型'));
+    else if (!visible.length) list.appendChild(create('div', 'empty-state', '没有匹配的模型'));
+    $('claudeCount').textContent = String(manual.size);
+    $('claudeAutoCount').textContent = String(state.targets.filter(isAutoClaude).length);
+    $('claudeSelectionHint').textContent = manual.size ? manual.size + ' 个手动指定' : '自动识别仍然生效';
+    restoreList(list, scroll, key);
+  }
+
+  function renderLog() {
+    const countText = '缓存 ' + String(state.cache) + ' 条';
+    $('logCache').textContent = countText;
+    $('logHeaderCache').textContent = String(state.log.length) + ' 条记录';
+    const list = $('logList');
+    clear(list);
+    if (!state.log.length) {
+      list.appendChild(create('div', 'empty-state', '还没有改写记录。触发一次拒绝后，这里会出现原文与改写结果。'));
+      return;
+    }
+    state.log.slice(0, 20).forEach((entry) => {
+      const row = create('article', 'log-entry');
+      row.appendChild(create('span', 'log-rail'));
+      const body = create('div');
+      const meta = create('div', 'log-meta');
+      meta.appendChild(create('span', '', formatTime(rawField(entry, ['ts', 'time', 'createdAt', 'timestamp']))));
+      const model = field(entry, ['model', 'modelId', 'rewriterModel']);
+      const target = field(entry, ['target', 'targetModel', 'requestedModel']);
+      if (model) meta.appendChild(create('span', 'log-chip', model));
+      if (target) meta.appendChild(create('span', 'log-chip', target));
+      body.appendChild(meta);
+      const flow = create('div', 'log-flow');
+      flow.appendChild(create('div', 'log-text', field(entry, ['original', 'input', 'prompt', 'request']) || '—'));
+      flow.appendChild(create('div', 'log-arrow', '→'));
+      flow.appendChild(create('div', 'log-text rewritten', field(entry, ['rewritten', 'rewrite', 'output', 'result']) || '—'));
+      body.appendChild(flow);
+      row.appendChild(body);
+      list.appendChild(row);
+    });
+  }
+
+  function render() {
+    renderHeader();
+    renderModelPicker();
+    renderSummary();
+    renderTargets();
+    renderClaude();
+    renderLog();
+    if ($('targetSearch').value !== state.targetQuery) $('targetSearch').value = state.targetQuery;
+    if ($('claudeSearch').value !== state.claudeQuery) $('claudeSearch').value = state.claudeQuery;
+    if ($('modelSearch').value !== state.modelQuery) $('modelSearch').value = state.modelQuery;
+  }
+
+  function setActiveTab(tabName) {
+    state.activeTab = tabName;
+    document.querySelectorAll('.tab').forEach((tab) => {
+      const active = tab.dataset.tab === tabName;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll('.panel').forEach((panel) => {
+      const active = panel.dataset.panel === tabName;
+      panel.classList.toggle('active', active);
+      panel.hidden = !active;
+    });
+  }
+
+  async function fetchState(showLoading) {
+    if (showLoading && !state.loaded) {
+      $('loadingState').hidden = false;
+      $('errorState').hidden = true;
+      $('appContent').hidden = true;
+    }
+    try {
+      const response = await fetch('/armor/state', { cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      applyPayload(await response.json(), state.pendingPatch);
+      $('loadingState').hidden = true;
+      $('errorState').hidden = true;
+      $('appContent').hidden = false;
+      return true;
+    } catch (error) {
+      $('liveStatus').className = 'status-pill off';
+      $('liveStatusText').textContent = '连接失败';
+      if (!state.loaded) {
+        $('loadingState').hidden = true;
+        $('appContent').hidden = true;
+        $('errorMessage').textContent = '无法连接本地 Armor 服务：' + (error && error.message ? error.message : '未知错误');
+        $('errorState').hidden = false;
+      } else {
+        showToast('刷新失败，保留当前设置', 'error');
+      }
+      return false;
+    }
+  }
+
+  function flushSave() {
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+    if (!Object.keys(state.pendingPatch).length) return state.saveQueue;
+    const patch = state.pendingPatch;
+    state.pendingPatch = {};
+    setSaveStatus('保存中…', false);
+    state.saveQueue = state.saveQueue.catch(() => {}).then(async () => {
+      try {
+        const response = await fetch('/armor/config', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(patch)
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        applyPayload(await response.json(), state.pendingPatch);
+        if (!Object.keys(state.pendingPatch).length) {
+          setSaveStatus('已保存', false);
+          clearTimeout(state.saveTimer);
+          state.saveTimer = setTimeout(() => setSaveStatus('', false), 1400);
+        }
+      } catch (error) {
+        setSaveStatus('保存失败', true);
+        showToast('保存失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
+      }
+    });
+    return state.saveQueue;
+  }
+
+  function queueSave(patch) {
+    state.pendingPatch = mergeConfig(state.pendingPatch, patch);
+    state.config = mergeConfig(state.config, patch);
+    render();
+    setSaveStatus('保存中…', false);
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(flushSave, 240);
+    return state.saveQueue;
+  }
+
+  function saveTargets(ids) {
+    const chosen = [...new Set(ids.map(text))];
+    const coversAll = state.targets.length > 0
+      && chosen.length === state.targets.length
+      && state.targets.every((model) => chosen.includes(text(model.id)));
+    queueSave({ targets: coversAll ? ['*'] : chosen });
+  }
+
+  function saveClaude(ids) {
+    queueSave({ claudeModels: [...new Set(ids.map(text))] });
+  }
+
+  function toggleSetting(key) {
+    queueSave({ [key]: state.config[key] === false });
+  }
+
+  function openModelMenu(open) {
+    const menu = $('modelMenu');
+    const trigger = $('modelTrigger');
+    menu.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      state.modelQuery = '';
+      renderModelPicker();
+      $('modelSearch').focus();
+    }
+  }
+
+  async function reloadPlugin() {
+    const button = $('reload');
+    button.disabled = true;
+    button.classList.add('loading');
+    button.setAttribute('aria-busy', 'true');
+    $('reloadLabel').textContent = '重载中';
+    setSaveStatus('重载中…', false);
+    showToast('正在重载 Armor 插件…');
+    flushSave();
+    await state.saveQueue.catch(() => {});
+    try {
+      const response = await fetch('/armor/reload', { method: 'POST' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+    } catch (_) {
+      showToast('重载后服务暂时不可用，正在等待恢复…');
+    }
+    clearTimeout(state.reloadTimer);
+    const started = Date.now();
+    const poll = async () => {
+      if (Date.now() - started > 30000) {
+        button.disabled = false;
+        button.classList.remove('loading');
+        button.removeAttribute('aria-busy');
+        $('reloadLabel').textContent = '重载插件';
+        setSaveStatus('重载失败', true);
+        showToast('未能连接重载后的 Armor 服务', 'error');
         return;
       }
-    } catch {}
-    if (Date.now() - started > 30000) {
-      clearInterval(timer);
-      btn.disabled = false;
-      btn.textContent = '刷新';
-      $('save').textContent = '刷新失败';
-      setTimeout(() => { $('save').textContent = ''; }, 2000);
+      try {
+        const response = await fetch('/armor/state', { cache: 'no-store' });
+        if (response.ok) {
+          applyPayload(await response.json());
+          $('loadingState').hidden = true;
+          $('errorState').hidden = true;
+          $('appContent').hidden = false;
+          button.disabled = false;
+          button.classList.remove('loading');
+          button.removeAttribute('aria-busy');
+          $('reloadLabel').textContent = '重载插件';
+          setSaveStatus('已刷新', false);
+          clearTimeout(state.saveTimer);
+          state.saveTimer = setTimeout(() => setSaveStatus('', false), 1600);
+          showToast('Armor 已重载');
+          return;
+        }
+      } catch (_) {}
+      state.reloadTimer = setTimeout(poll, 700);
+    };
+    state.reloadTimer = setTimeout(poll, 1200);
+  }
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => setActiveTab(tab.dataset.tab));
+    tab.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      const tabs = [...document.querySelectorAll('.tab')];
+      const index = tabs.indexOf(tab);
+      const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      next.focus();
+      setActiveTab(next.dataset.tab);
+    });
+  });
+  $('retry').addEventListener('click', () => fetchState(true));
+  $('reload').addEventListener('click', reloadPlugin);
+  $('rewriteToggle').addEventListener('click', () => toggleSetting('rewrite'));
+  $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
+  $('openModels').addEventListener('click', () => setActiveTab('models'));
+  $('openClaude').addEventListener('click', () => setActiveTab('claude'));
+  $('logRefresh').addEventListener('click', () => fetchState(false));
+  $('targetSearch').addEventListener('input', (event) => { state.targetQuery = event.target.value; renderTargets(); });
+  $('claudeSearch').addEventListener('input', (event) => { state.claudeQuery = event.target.value; renderClaude(); });
+  $('modelSearch').addEventListener('input', (event) => { state.modelQuery = event.target.value; renderModelPicker(); });
+  $('modelTrigger').addEventListener('click', (event) => { event.stopPropagation(); openModelMenu($('modelMenu').hidden); });
+  $('modelOptions').addEventListener('click', (event) => {
+    const option = event.target.closest('.model-option');
+    if (!option) return;
+    openModelMenu(false);
+    $('modelTrigger').focus();
+    queueSave({ rewriterModel: option.dataset.value || '' });
+  });
+  document.addEventListener('click', (event) => {
+    if (!$('modelPicker').contains(event.target)) openModelMenu(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || $('modelMenu').hidden) return;
+    openModelMenu(false);
+    $('modelTrigger').focus();
+  });
+  $('selectAll').addEventListener('click', () => saveTargets(['*']));
+  $('selectNone').addEventListener('click', () => saveTargets([]));
+  $('claudeAll').addEventListener('click', () => saveClaude(state.targets.map((model) => text(model.id))));
+  $('claudeNone').addEventListener('click', () => saveClaude([]));
+  $('targetList').addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    if (input.dataset.all) {
+      saveTargets(input.checked ? ['*'] : []);
+      return;
     }
-  }, 600);
-};
+    const chosen = new Set(hasAllTargets() ? state.targets.map((model) => text(model.id)) : selectedTargetIds());
+    if (input.checked) chosen.add(input.dataset.id);
+    else chosen.delete(input.dataset.id);
+    saveTargets([...chosen]);
+  });
+  $('claudeList').addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const chosen = new Set(manualClaudeIds());
+    if (input.checked) chosen.add(input.dataset.id);
+    else chosen.delete(input.dataset.id);
+    saveClaude([...chosen]);
+  });
 
-/* switches */
-$('rewrite').onchange = (e) => save({ rewrite: e.target.checked });
-$('showRewrite').onchange = (e) => save({ showRewrite: e.target.checked });
-
-/* custom select */
-const trigger = $('modelTrigger');
-const menu = $('modelMenu');
-function openMenu(open) {
-  menu.hidden = !open;
-  trigger.classList.toggle('open', open);
-  trigger.setAttribute('aria-expanded', String(open));
-  if (open) { renderMenu(); $('modelSearch').value = ''; $('modelSearch').focus(); }
-}
-trigger.onclick = (e) => { e.stopPropagation(); openMenu(menu.hidden); };
-$('modelSearch').oninput = renderMenu;
-$('modelOptions').onclick = (e) => {
-  const btn = e.target.closest('.opt');
-  if (!btn) return;
-  openMenu(false);
-  save({ rewriterModel: btn.dataset.id });
-};
-document.addEventListener('click', () => { if (!menu.hidden) openMenu(false); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openMenu(false); });
-
-/* model selection */
-$('search').oninput = renderModels;
-$('selectAll').onclick = () => save({ targets: ['*'] });
-$('selectNone').onclick = () => save({ targets: [] });
-$('claudeModelsList').onchange = () => {
-  const chosen = [...$('claudeModelsList').querySelectorAll('input[data-id]')].filter((x) => x.checked).map((x) => x.dataset.id);
-  save({ claudeModels: chosen });
-};
-$('claudeAll').onclick = () => save({ claudeModels: S.targets.map((m) => m.id) });
-$('claudeNone').onclick = () => save({ claudeModels: [] });
-
-$('models').onchange = (e) => {
-  const all = $('models').querySelector('input[data-all]');
-  if (e.target === all) {
-    save({ targets: all.checked ? ['*'] : [] });
-    return;
-  }
-  if (all && all.checked) {
-    all.checked = false;
-    [...$('models').querySelectorAll('input[data-id]')].forEach((x) => { if (x !== e.target) x.checked = true; });
-  }
-  const chosen = [...$('models').querySelectorAll('input[data-id]')].filter((x) => x.checked).map((x) => x.dataset.id);
-  save({ targets: chosen });
-};
-
-load();
+  setActiveTab('settings');
+  fetchState(true);
+}());
 </script>
 </body>
 </html>

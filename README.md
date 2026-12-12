@@ -27,6 +27,13 @@ Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模�
 
 0.3.0 起不再需要单独的 Claude 版本：一个插件覆盖全部模型。
 
+### 0.3.7 页面重写
+
+- 插件页面改为 Magpie 风格的紧凑设置面板：去掉渐变、巨型 logo 与仪表盘式大卡片；使用细边框、10px 圆角、11–16px 字阶和单一紫色强调色。
+- 主题继承 `--magpie-bg` / `--magpie-fg` / `--magpie-accent`，支持浅色和 390px 移动端；底部以细线收束，避免大面积空白失焦。
+- 改写模型选择器、生效模型、Claude 链路与改写记录全部保留；日志按时间线展示，模型 ID 使用等宽字体；控件增加键盘、焦点与 aria 状态。
+- 刷新按钮保留；页面服务重载后自动轮询恢复；`node --check` 与真实服务交互验证通过。
+
 ### 0.3.6 安全与稳定性
 
 - 流式提交后仍逐块检查 canary；逐帧剥离 `reasoning_content` / `<think>`，并清洗字符串与多段 `content`。
@@ -68,7 +75,7 @@ magpie plugin add github:hg552/magpie-armor
 要钉住某个版本就带上 tag：
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.6
+magpie plugin add github:hg552/magpie-armor#v0.3.7
 ```
 
 #### 从 release 压缩包安装（不用 git，也不用 npm）
@@ -76,7 +83,7 @@ magpie plugin add github:hg552/magpie-armor#v0.3.6
 在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.6.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.7.tgz
 magpie plugin add ./package
 ```
 
@@ -211,6 +218,13 @@ It is not a safety filter. Use it only on accounts, models, and systems you own 
 
 0.3.0 drops the separate Claude edition: one plugin covers every model.
 
+### 0.3.7 page rewrite
+
+- Rebuilt the plugin page as a compact Magpie-native settings surface: no gradients, oversized logo, or dashboard cards; hairline borders, 10px radii, an 11–16px type scale, and a single violet accent.
+- Inherits `--magpie-bg` / `--magpie-fg` / `--magpie-accent`, supports light mode and a 390px layout, and closes the page with a quiet bottom hairline instead of empty space.
+- Keeps the rewriter picker, effective models, Claude route and rewrite log; the log is a compact mono timeline; controls have keyboard, focus and aria states.
+- The refresh button still reloads the plugin and the page polls back; verified with `node --check` and the real service.
+
 ### 0.3.6 security and stability
 
 - Keeps checking canaries after the stream commits; strips `reasoning_content` / `<think>` and cleans both string and multi-part `content` frames.
@@ -252,7 +266,7 @@ magpie plugin add github:hg552/magpie-armor
 Pin a version by its tag:
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.6
+magpie plugin add github:hg552/magpie-armor#v0.3.7
 ```
 
 #### From a release tarball (no git, no npm)
@@ -261,7 +275,7 @@ Download `maimaimai-opencode-armor-auth-<version>.tgz` from
 <https://github.com/hg552/magpie-armor/releases>, then:
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.6.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.7.tgz
 magpie plugin add ./package
 ```
 
