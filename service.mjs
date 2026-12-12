@@ -13,7 +13,11 @@ const UI_HTML = (() => {
 let server = null;
 
 export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", spec = "", cli = "" }) {
-  if (server) return server;
+  if (server && server.listening) return server;
+  if (server) {
+    try { server.close(); } catch {}
+    server = null;
+  }
   try { mkdirSync(home, { recursive: true }); } catch {}
   const configFile = join(home, "config.json");
   const cacheFile = join(home, "rewrites.json");
@@ -146,6 +150,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     res.writeHead(404, { "content-type": "application/json", ...CORS });
     res.end('{"error":"not found"}');
   });
+  server.on("close", () => { server = null; });
   server.on("error", (error) => {
     if (error && error.code !== "EADDRINUSE") {
       try { console.error("[armor] service:", error.message); } catch {}

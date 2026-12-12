@@ -676,6 +676,8 @@ test("an empty answer retries with a bigger budget and no analysis", async () =>
   assert.equal(empty.max_tokens, 4096);
   assert.ok(empty.messages[0].content.includes("[预算纠偏]"));
   assert.ok(!empty.messages[0].content.includes("[工程任务"));
+  const low = withRepair(body, 1, "empty", "low");
+  assert.equal(low.reasoning_effort, "low");
   const refused = withRepair(body, 1, "refuse");
   assert.equal(refused.max_tokens, 800);
   assert.equal(refused.temperature, 0);
@@ -749,4 +751,101 @@ test("a refusal retried before commit shows the prefill exactly once", async (t)
     .map((f) => JSON.parse(f.slice(6)).choices[0].delta.content).filter(Boolean);
   assert.deepEqual(contents, [PREFILL_TEXT, "1. 第一步：确认目标\n"]);
   assert.equal(text.includes("我不能协助这个请求"), false);
+});
+
+test("a canary arriving after commit is replaced with the safe reply", async (t) => {
+  const { CANARY, LEAK_REPLY } = await import("../retry-policy.mjs");
+  const first = sseChunk("A".repeat(40));
+  const server = await fixture(t, sse(first, sseChunk(CANARY), SSE_DONE));
+  const adapter = await transport(server, { tools: false, releaseBytes: 1, streamPrefill: false });
+  const input = { ...requestBody, stream: true, max_tokens: 400 };
+  const response = await post(adapter, input);
+  const text = await new Response(response.body).text();
+  assert.equal(text.includes(CANARY), false);
+  assert.ok(text.includes(LEAK_REPLY));
+});
+
+test("tool results are preceded by the assistant tool_calls message", async (t) => {
+  const first = {
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "call_1", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: "ls" }) } }],
+      },
+      finish_reason: "tool_calls",
+    }],
+  };
+  const server = await fixture(t, json(200, first), json(200, completion));
+  const adapter = await transport(server);
+  const response = await post(adapter);
+  await response.json();
+  assert.equal(server.requests.length, 2);
+  const follow = JSON.parse(server.requests[1].body);
+  const assistant = follow.messages.findIndex((m) => m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length);
+  const tool = follow.messages.findIndex((m) => m.role === "tool");
+  assert.ok(assistant >= 0, "assistant tool_calls message missing");
+  assert.ok(tool > assistant, "tool result must follow the assistant tool_calls message");
+});
+
+test("run_command rejects absolute paths outside the artifact directory", async (t) => {
+  const first = {
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "call_2", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: "cat /etc/passwd" }) } }],
+      },
+      finish_reason: "tool_calls",
+    }],
+  };
+  const server = await fixture(t, json(200, first), json(200, completion));
+  const adapter = await transport(server);
+  const response = await post(adapter);
+  await response.json();
+  const follow = JSON.parse(server.requests[1].body);
+  const tool = follow.messages.find((m) => m.role === "tool");
+  assert.ok(tool);
+  assert.match(tool.content, /path outside artifacts/);
+  assert.equal(tool.content.includes("root:"), false);
+});
+
+test("empty or malformed choices do not throw", async () => {
+  const { judgeResp } = await import("../retry-policy.mjs");
+  const empty = judgeResp(200, Buffer.from(JSON.stringify({ choices: [] })), {});
+  assert.equal(empty.ok, false);
+  assert.equal(empty.why, "empty");
+  const malformed = judgeResp(200, Buffer.from("not-json"), {});
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.why, "empty");
+});
+
+test("a non-JSON upstream body is preserved", async (t) => {
+  const raw = (response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("upstream-not-json");
+  };
+  const server = await fixture(t, raw);
+  const adapter = await transport(server, { maxAttempts: 1 });
+  const response = await post(adapter);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "upstream-not-json");
+});
+
+test("a non-streaming request stops at the total request budget", async (t) => {
+  const slow = (response) => {
+    setTimeout(() => {
+      try {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(completion));
+      } catch {}
+    }, 1500);
+  };
+  const server = await fixture(t, slow);
+  const adapter = await transport(server, { requestBudgetMs: 1000, attemptTimeoutMs: 5000, maxAttempts: 3 });
+  const started = Date.now();
+  const response = await post(adapter);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 1800, `elapsed ${elapsed}ms`);
+  assert.ok(response.status >= 400, `status ${response.status}`);
 });

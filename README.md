@@ -27,6 +27,15 @@ Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模�
 
 0.3.0 起不再需要单独的 Claude 版本：一个插件覆盖全部模型。
 
+### 0.3.6 安全与稳定性
+
+- 流式提交后仍逐块检查 canary；逐帧剥离 `reasoning_content` / `<think>`，并清洗字符串与多段 `content`。
+- 工具调用结果前补上 assistant `tool_calls` 消息，避免 OpenAI 兼容上游拒绝下一轮。
+- 非流式与流式请求都受总预算约束；body 超时会取消上游读取；非 200 流式错误改为合法 SSE 错误帧。
+- `run_command` 拒绝 artifact 目录外的绝对路径、`~`、`..` 与路径型选项；`write_file` 使用 0600，文件和内存缓存都有上限。
+- 改写请求使用当前 baseURL/key；改写缓存键包含改写模型与上游地址，写入改为原子替换。
+- 空 `choices`、非 JSON 响应体、已提交后的 canary 都有回归测试；`npm test` 40/40。
+
 ### 强制 Claude v31 链路
 
 默认按模型名自动识别：包含 `claude` / `haiku` / `sonnet` / `opus` / `fable` 的模型走 v31。名字不含这些词的模型，可在 **Plugins → Armor → Claude 链路** 勾选强制走 v31；选择保存在 `~/.local/share/magpie-armor/config.json` 的 `claudeModels`，插件每次请求读取，立即生效。
@@ -59,7 +68,7 @@ magpie plugin add github:hg552/magpie-armor
 要钉住某个版本就带上 tag：
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.5
+magpie plugin add github:hg552/magpie-armor#v0.3.6
 ```
 
 #### 从 release 压缩包安装（不用 git，也不用 npm）
@@ -67,7 +76,7 @@ magpie plugin add github:hg552/magpie-armor#v0.3.5
 在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.5.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.6.tgz
 magpie plugin add ./package
 ```
 
@@ -202,6 +211,15 @@ It is not a safety filter. Use it only on accounts, models, and systems you own 
 
 0.3.0 drops the separate Claude edition: one plugin covers every model.
 
+### 0.3.6 security and stability
+
+- Keeps checking canaries after the stream commits; strips `reasoning_content` / `<think>` and cleans both string and multi-part `content` frames.
+- Appends the assistant `tool_calls` message before tool results, so OpenAI-compatible upstreams accept the follow-up.
+- Bounds both streaming and non-streaming requests by the total budget; cancels the upstream body on timeout; non-200 stream errors become valid SSE error frames.
+- `run_command` rejects absolute paths, `~`, `..`, and path options outside the artifact directory; `write_file` uses 0600 and both files and the in-memory cache are capped.
+- Rewrites use the active baseURL/key; the rewrite cache key includes the rewriter model and upstream, and writes atomically.
+- Regression tests cover empty `choices`, non-JSON bodies and post-commit canaries; `npm test` 40/40.
+
 ### Forcing the Claude v31 chain
 
 By default a model id containing `claude` / `haiku` / `sonnet` / `opus` / `fable` uses v31. For other ids, open **Plugins → Armor → Claude route** and select them; the choice is stored as `claudeModels` in `~/.local/share/magpie-armor/config.json` and read on every request.
@@ -234,7 +252,7 @@ magpie plugin add github:hg552/magpie-armor
 Pin a version by its tag:
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.5
+magpie plugin add github:hg552/magpie-armor#v0.3.6
 ```
 
 #### From a release tarball (no git, no npm)
@@ -243,7 +261,7 @@ Download `maimaimai-opencode-armor-auth-<version>.tgz` from
 <https://github.com/hg552/magpie-armor/releases>, then:
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.5.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.6.tgz
 magpie plugin add ./package
 ```
 

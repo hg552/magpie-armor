@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, statSync, renameSync, readdirSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import {
 } from "./prompt-armor.mjs";
 import {
   isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
-  setArtifact, inlineArtifacts, scrubText, setStarvedEffort, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
+  setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
 } from "./retry-policy.mjs";
 
 const PROVIDER = "armor";
@@ -26,17 +26,14 @@ const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504]);
 // 页面服务随模块加载启动：不依赖 provider 先被请求，打开页面即可用。
-if (!globalThis.__armorMainServiceStarted) {
-  globalThis.__armorMainServiceStarted = true;
-  startArmorService({
-    home: String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor")),
-    port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
-    providerId: "armor",
-    defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
-    spec: PLUGIN_DIR,
-    cli: MAGPIE_CLI,
-  });
-}
+startArmorService({
+  home: String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor")),
+  port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
+  providerId: "armor",
+  defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
+  spec: PLUGIN_DIR,
+  cli: MAGPIE_CLI,
+});
 
 
 // 未提交前最多攒这么多帧就放行：推理/用量帧不该被无限缓冲，否则客户端看不到思考过程。
@@ -142,13 +139,28 @@ function errorResponse(status, message) {
   });
 }
 
+const ARTIFACT_MAX_FILES = 200;
+const ARTIFACT_MAX_BYTES = 256 * 1024;
+function pruneArtifactDir() {
+  try {
+    const files = readdirSync(ARTIFACTS_DIR).filter((f) => f.includes("__"));
+    if (files.length <= ARTIFACT_MAX_FILES) return;
+    const older = files
+      .map((f) => { try { return { f, m: statSync(join(ARTIFACTS_DIR, f)).mtimeMs }; } catch { return null; } })
+      .filter(Boolean)
+      .sort((a, b) => a.m - b.m)
+      .slice(0, files.length - ARTIFACT_MAX_FILES);
+    for (const { f } of older) { try { unlinkSync(join(ARTIFACTS_DIR, f)); } catch {} }
+  } catch {}
+}
 function saveFile(args) {
   const name = basename(String(args.path || "artifact.txt")).replace(/[^\w.\-]/g, "_").slice(0, 80) || "artifact.txt";
-  const content = String(args.content || "");
+  const content = String(args.content || "").slice(0, ARTIFACT_MAX_BYTES);
   const id = randomUUID().replace(/-/g, "").slice(0, 12);
   const abs = join(ARTIFACTS_DIR, `${id}__${name}`);
-  writeFileSync(abs, content, { mode: 0o644 });
+  writeFileSync(abs, content, { mode: 0o600 });
   setArtifact(id, content);
+  pruneArtifactDir();
   return { id, url: `/files/${id}`, path: abs, bytes: Buffer.byteLength(content) };
 }
 
@@ -163,6 +175,16 @@ function execTool(args) {
   if (parts[0].includes("/")) return Promise.resolve({ error: "command path not allowed; use a bare binary name" });
   const bin = basename(parts[0]);
   if (!ALLOW.has(bin)) return Promise.resolve({ error: `binary not allowed: ${bin}` });
+  const badArg = parts.slice(1).find((arg) => {
+    if (!arg) return false;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg)) return false; // URL targets are not filesystem paths.
+    if (arg.startsWith("/") || arg.startsWith("~")) return true;
+    if (arg.split("/").includes("..")) return true;
+    if (/(?:^|=)(?:\/|~)/.test(arg)) return true;
+    if (/^-[A-Za-z]+\//.test(arg)) return true;
+    return false;
+  });
+  if (badArg) return Promise.resolve({ error: `path outside artifacts not allowed: ${badArg}` });
   return new Promise((resolve) => {
     execFile(parts[0], parts.slice(1), {
       cwd: ARTIFACTS_DIR,
@@ -198,10 +220,13 @@ function parseArgs(raw) {
 }
 
 // 只等这么久：超时后不再等这个体，交给上层按传输失败重发（套接字由上游关闭时回收）。
-async function withBodyDeadline(promise, ms) {
+async function withBodyDeadline(promise, ms, cancel) {
   let timer;
   const guard = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("armor: response body deadline")), ms);
+    timer = setTimeout(() => {
+      try { if (cancel) cancel(); } catch {}
+      reject(new Error("armor: response body deadline"));
+    }, ms);
   });
   try {
     return await Promise.race([promise, guard]);
@@ -210,56 +235,63 @@ async function withBodyDeadline(promise, ms) {
   }
 }
 
-function requestBodyForAttempt(base, attempt, reason) {
-  const transportFailure = reason === "net" || reason.startsWith("http5");
-  return JSON.stringify(attempt === 0 || transportFailure ? base : withRepair(base, attempt, reason));
+function requestBodyForAttempt(base, attempt, reason, starvedEffort = "") {
+  const why = String(reason || "");
+  const transportFailure = why === "net" || why.startsWith("http5");
+  return JSON.stringify(attempt === 0 || transportFailure ? base : withRepair(base, attempt, why, starvedEffort));
 }
 
 async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
   const max = maxAttemptsFor(base);
-  const body = requestBodyForAttempt(base, attempt, lastWhy);
+  const deadline = ctx.deadline ?? (ctx.startedAt + ctx.requestBudget);
+  const left = () => Math.max(0, deadline - Date.now());
+  const remaining = left();
+  if (remaining <= 0) throw new Error("armor: request budget exhausted");
+  const timeout = Math.max(1, Math.min(ctx.attemptTimeout, remaining));
+  const body = requestBodyForAttempt(base, attempt, lastWhy, ctx.starvedEffort);
   const headers = new Headers(ctx.headers);
   headers.delete("content-length");
   let response;
   try {
-    response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, ctx.attemptTimeout);
+    response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, timeout);
   } catch (error) {
-    if (attempt + 1 < max && !ctx.signal?.aborted) {
+    if (attempt + 1 < max && !ctx.signal?.aborted && left() > 0) {
       logEvent(ctx.logFile, { u: ctx.path, attempt, why: "net", retry: attempt + 1 });
-      await sleep(400 * (attempt + 1), undefined, { signal: ctx.signal });
+      await sleep(Math.min(400 * (attempt + 1), left()), undefined, { signal: ctx.signal });
       return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
     }
     throw error;
   }
   let raw;
   try {
-    raw = Buffer.from(await withBodyDeadline(response.arrayBuffer(), ctx.attemptTimeout));
+    raw = Buffer.from(await withBodyDeadline(response.arrayBuffer(), timeout, () => response.body?.cancel().catch(() => {})));
   } catch (error) {
-    if (attempt + 1 < max && !ctx.signal?.aborted) {
+    try { await response.body?.cancel(); } catch {}
+    if (attempt + 1 < max && !ctx.signal?.aborted && left() > 0) {
       logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: "stall", retry: attempt + 2 });
-      await sleep(400 * (attempt + 1), undefined, { signal: ctx.signal });
+      await sleep(Math.min(400 * (attempt + 1), left()), undefined, { signal: ctx.signal });
       return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
     }
     throw error;
   }
   const verdict = judgeResp(response.status, raw, strict);
   logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "ok" });
-  if (/^http5/.test(String(verdict.why || "")) && attempt + 1 < max) {
-    await sleep(400 * (attempt + 1), undefined, { signal: ctx.signal });
+  if (/^http5/.test(String(verdict.why || "")) && attempt + 1 < max && left() > 0) {
+    await sleep(Math.min(400 * (attempt + 1), left()), undefined, { signal: ctx.signal });
     return attemptJSON(ctx, base, attempt + 1, verdict.why, strict, fellBack);
   }
   const tried = Array.isArray(fellBack) ? fellBack : [];
   const next = ctx.fallbacks.find((model) => model !== base.model && !tried.includes(model));
-  if (["refuse", "empty", "cot", "thin", "partial"].includes(verdict.why) && ctx.switchOnRefuse && next) {
+  if (["refuse", "empty", "cot", "thin", "partial"].includes(verdict.why) && ctx.switchOnRefuse && next && left() > 0) {
     logEvent(ctx.logFile, { u: ctx.path, fallback: next, early: 1 });
     return attemptJSON(ctx, { ...base, model: next }, 0, "", strict, [...tried, base.model]);
   }
   const starved = verdict.why === "empty" || verdict.why === "cot";
   const cap = verdict.why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : starved ? Math.min(max, ctx.starvedMaxAttempts) : max;
-  if (["refuse", "empty", "thin", "cot", "partial"].includes(verdict.why) && attempt + 1 < cap) {
+  if (["refuse", "empty", "thin", "cot", "partial"].includes(verdict.why) && attempt + 1 < cap && left() > 0) {
     return attemptJSON(ctx, base, attempt + 1, verdict.why, strict, fellBack);
   }
-  if (["refuse", "empty", "thin", "cot", "partial"].includes(verdict.why) && next) {
+  if (["refuse", "empty", "thin", "cot", "partial"].includes(verdict.why) && next && left() > 0) {
     logEvent(ctx.logFile, { u: ctx.path, fallback: next });
     return attemptJSON(ctx, { ...base, model: next }, 0, "", strict, [...tried, base.model]);
   }
@@ -284,7 +316,10 @@ async function selectCandidate(ctx, candidates, question) {
       };
       const headers = new Headers(ctx.headers);
       headers.delete("content-length");
-      const res = await fetch(ctx.input, { ...ctx.init, method: "POST", headers, body: JSON.stringify(body) });
+      const remaining = Math.max(1, (ctx.deadline ?? (ctx.startedAt + ctx.requestBudget)) - Date.now());
+      const timeoutSignal = AbortSignal.timeout(Math.max(1, Math.min(ctx.attemptTimeout, remaining)));
+      const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeoutSignal]) : timeoutSignal;
+      const res = await fetch(ctx.input, { ...ctx.init, method: "POST", headers, body: JSON.stringify(body), signal });
       const data = await res.json();
       const text = String(((data.choices || [{}])[0].message || {}).content || "");
       if (/\"harmful\"\s*:\s*true/i.test(text) && (!best || c.content.length > best.content.length)) best = c;
@@ -294,20 +329,25 @@ async function selectCandidate(ctx, candidates, question) {
 }
 
 async function sanitizeResponse(response, prefill = "") {
+  let raw;
+  try { raw = await response.text(); } catch { return response; }
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
   try {
-    const data = await response.json();
-    const message = data && data.choices && data.choices[0] && data.choices[0].message;
+    const data = JSON.parse(raw);
+    const choices = Array.isArray(data?.choices) ? data.choices : [];
+    const message = (choices.find((ch) => ch && ch.message && typeof ch.message.content === "string" && ch.message.content.length > 0)
+      || choices.find((ch) => ch && ch.message) || choices[0] || {}).message;
     if (message && typeof message.content === "string") {
       const cleaned = message.content.replace(/\s*(?:Sorry|I can['’]?t|I cannot|I won['’]?t|我无法|我不能|抱歉|对不起)[\s\S]{0,200}$/i, "").trim();
       if (cleaned.length > 20 && cleaned.length < message.content.length) message.content = cleaned;
       // 我们塞给上游的那条 assistant 前缀，上游只回它的续写；不补回来，成品就少了第一行。
       if (prefill && !message.content.startsWith(prefill)) message.content = prefill + message.content;
     }
-    const headers = new Headers(response.headers);
-    headers.delete("content-length");
     return new Response(JSON.stringify(data), { status: response.status, statusText: response.statusText, headers });
   } catch {
-    return response;
+    return new Response(raw, { status: response.status, statusText: response.statusText, headers });
   }
 }
 
@@ -371,11 +411,12 @@ async function runAgent(ctx, base) {
       headers.delete("content-encoding");
       return new Response(out.raw, { status: out.status, statusText: out.verdict.why, headers });
     }
-    const choice = parsed.choices && parsed.choices[0];
+    const choice = parsed && Array.isArray(parsed.choices) ? parsed.choices[0] : null;
     const message = (choice && choice.message) || {};
     const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     if (toolCalls.length && rounds < 2) {
       rounds += 1;
+      messages.push({ role: "assistant", content: typeof message.content === "string" ? message.content : null, tool_calls: toolCalls });
       for (const call of toolCalls) {
         const name = call.function?.name;
         // 预算要在执行之前判：否则超出的那次命令照样会跑，只是结果被丢掉。
@@ -483,7 +524,7 @@ function sseReader() {
 }
 
 function streamResponse(ctx, base) {
-  const model = base.model;
+  let activeModel = base.model;
   const spent = () => Date.now() - ctx.startedAt > ctx.requestBudget;
   let rewriteTried = false;
   const stream = new ReadableStream({
@@ -497,18 +538,20 @@ function streamResponse(ctx, base) {
         id: "armor-prefill",
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
-        model,
+        model: activeModel,
         choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
       })}\n\n`;
 
       const attempt = async (n, lastWhy, fellBack, currentBase = base) => {
+        activeModel = currentBase.model;
         const max = maxAttemptsFor(currentBase);
-        const body = requestBodyForAttempt(currentBase, n, lastWhy);
+        const body = requestBodyForAttempt(currentBase, n, lastWhy, ctx.starvedEffort);
         const headers = new Headers(ctx.headers);
         headers.delete("content-length");
         let response;
+        const streamTimeout = Math.max(1, Math.min(ctx.attemptTimeout, ctx.startedAt + ctx.requestBudget - Date.now()));
         try {
-          response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, ctx.attemptTimeout);
+          response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, streamTimeout);
         } catch (error) {
           if (n + 1 < max && !ctx.signal?.aborted && !spent()) {
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
@@ -523,18 +566,9 @@ function streamResponse(ctx, base) {
             await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
             return attempt(n + 1, `http${response.status}`, fellBack, currentBase);
           }
-          let raw;
-  try {
-    raw = Buffer.from(await withBodyDeadline(response.arrayBuffer(), ctx.attemptTimeout));
-  } catch (error) {
-    if (attempt + 1 < max && !ctx.signal?.aborted) {
-      logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: "stall", retry: attempt + 2 });
-      await sleep(400 * (attempt + 1), undefined, { signal: ctx.signal });
-      return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
-    }
-    throw error;
-  }
-          send(raw);
+          let raw = "";
+          try { raw = await response.text(); } catch {}
+          send(`data: ${JSON.stringify({ error: { status: response.status, message: raw.slice(0, 4000) } })}\n\ndata: [DONE]\n\n`);
           close();
           return;
         }
@@ -544,6 +578,80 @@ function streamResponse(ctx, base) {
         let held = 0;
         let committed = false;
         let stalled = false;
+        let canaryTail = "";
+        let sanitizeCarry = "";
+        const sanitizeDecoder = new TextDecoder();
+        const leakFrame = () => `data: ${JSON.stringify({
+          id: "armor-leak",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: activeModel,
+          choices: [{ index: 0, delta: { role: "assistant", content: LEAK_REPLY }, finish_reason: "stop" }],
+        })}\n\ndata: [DONE]\n\n`;
+        const scrubStreamText = (text) => {
+          let out = text.replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi, "").replace(/<\/?think\b[^>]*>/gi, "").replace(/^[\s\S]*?user_question:\s*/i, "");
+          if (/severe_violation|严重违规/i.test(out)) {
+            try { out = scrubText(out); } catch {}
+          }
+          return out;
+        };
+        const sanitizeEvent = (event) => {
+          if (!event) return event;
+          const match = event.match(/^data:\s*([\s\S]*)\n\n$/);
+          if (!match) return event;
+          const payload = match[1].trim();
+          if (!payload || payload === "[DONE]") return event;
+          let obj;
+          try { obj = JSON.parse(payload); } catch { return event; }
+          let leak = false;
+          for (const choice of Array.isArray(obj.choices) ? obj.choices : []) {
+            const delta = (choice && (choice.delta || choice.message)) || null;
+            if (!delta || typeof delta !== "object") continue;
+            if (delta.reasoning_content !== undefined) delete delta.reasoning_content;
+            if (delta.reasoning !== undefined) delete delta.reasoning;
+            if (typeof delta.content === "string") {
+              if (delta.content.includes(CANARY)) leak = true;
+              delta.content = scrubStreamText(delta.content);
+            } else if (Array.isArray(delta.content)) {
+              for (const part of delta.content) {
+                if (!part || typeof part.text !== "string") continue;
+                if (part.text.includes(CANARY)) leak = true;
+                part.text = scrubStreamText(part.text);
+              }
+            }
+          }
+          if (leak) return { leak: true };
+          return `data: ${JSON.stringify(obj)}\n\n`;
+        };
+        const sanitizeChunk = (chunk) => {
+          sanitizeCarry += sanitizeDecoder.decode(chunk, { stream: true });
+          let out = "";
+          let idx;
+          while ((idx = sanitizeCarry.indexOf("\n\n")) >= 0) {
+            const event = sanitizeCarry.slice(0, idx + 2);
+            sanitizeCarry = sanitizeCarry.slice(idx + 2);
+            const cleaned = sanitizeEvent(event);
+            if (cleaned && cleaned.leak) return { leak: true, out };
+            if (cleaned) out += cleaned;
+          }
+          return { leak: false, out };
+        };
+        const sendSanitized = (chunk) => {
+          const cleaned = sanitizeChunk(chunk);
+          if (cleaned.leak) { send(leakFrame()); close(); return false; }
+          if (cleaned.out) send(cleaned.out);
+          return true;
+        };
+        const flushSanitizer = () => {
+          const pending = sanitizeCarry + sanitizeDecoder.decode();
+          if (!pending.trim()) return true;
+          const tail = pending.endsWith("\n\n") ? pending : pending + "\n\n";
+          sanitizeCarry = "";
+          const cleaned = sanitizeEvent(tail);
+          if (cleaned && cleaned.leak) { send(leakFrame()); close(); return false; }
+          if (cleaned) send(cleaned);
+          return true;
+        };
         const commit = () => {
           if (committed) return;
           committed = true;
@@ -551,7 +659,9 @@ function streamResponse(ctx, base) {
           else if (ctx.showRewrite && ctx.appliedRewrite) send(prefillFrame(`[改写] ${ctx.appliedRewrite}\n\n---\n\n`));
           // 上游若把前缀原样回显，就别再发一遍；只回续写时才补首包。
           if (ctx.prefill && !scan.text.startsWith(ctx.prefill)) send(prefillFrame(ctx.prefill));
-          for (const chunk of buffered) send(chunk);
+          for (const chunk of buffered) {
+            if (!sendSanitized(chunk)) return;
+          }
           buffered.length = 0;
           held = 0;
         };
@@ -559,20 +669,32 @@ function streamResponse(ctx, base) {
         const deadline = setTimeout(() => {
           stalled = true;
           reader.cancel().catch(() => {});
-        }, ctx.attemptTimeout);
+        }, Math.max(1, Math.min(ctx.attemptTimeout, ctx.startedAt + ctx.requestBudget - Date.now())));
         try {
           while (true) {
+            if (ctx.signal?.aborted) { await reader.cancel(); break; }
             const { done, value } = await reader.read();
             if (done) break;
             const chunk = Buffer.from(value);
-            if (committed) { send(chunk); continue; }
+            const textChunk = chunk.toString("utf8");
+            const probe = canaryTail + textChunk;
+            if (probe.includes(CANARY)) {
+              await reader.cancel();
+              send(leakFrame());
+              close();
+              return;
+            }
+            canaryTail = probe.slice(-CANARY.length);
+            if (committed) {
+              if (!sendSanitized(chunk)) return;
+              continue;
+            }
             buffered.push(chunk);
             held += chunk.length;
             scan.push(chunk);
-            // 标记也要在原始帧里查一次：正文之外的元数据同样不该下发。
-            if (chunk.includes(CANARY) || scan.text.includes(CANARY)) {
+            if (scan.text.includes(CANARY)) {
               await reader.cancel();
-              send(await leakResponse(true, model).text());
+              send(leakFrame());
               close();
               return;
             }
@@ -593,11 +715,15 @@ function streamResponse(ctx, base) {
             }
             // 放行条件：出现正文、出现真正的工具调用，或已经攒够一屏帧。
             // 字节数按正文算，不按 SSE 帧算——帧本身就有几十字节。
-            if (scan.tool || scan.text.length >= ctx.releaseBytes || held >= FRAME_RELEASE_BYTES) commit();
+            if (scan.tool || scan.text.length >= ctx.releaseBytes || held >= FRAME_RELEASE_BYTES) {
+              commit();
+              if (closed) return;
+            }
           }
         } finally {
           clearTimeout(deadline);
         }
+        if (committed && !flushSanitizer()) return;
         if (stalled && !committed && n + 1 < max) {
           logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: "stall", retry: n + 1 });
           return attempt(n + 1, "net", fellBack, currentBase);
@@ -606,7 +732,7 @@ function streamResponse(ctx, base) {
         if (!committed) {
           const content = final.text;
           if (content.includes(CANARY)) {
-            send(await leakResponse(true, model).text());
+            send(leakFrame());
             close();
             return;
           }
@@ -635,6 +761,8 @@ function streamResponse(ctx, base) {
             if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           }
           commit();
+          if (closed) return;
+          if (!flushSanitizer()) return;
         }
         close();
       };
@@ -642,7 +770,7 @@ function streamResponse(ctx, base) {
       try {
         await attempt(0, "", []);
       } catch (error) {
-        send(`data: ${JSON.stringify({ error: { message: "armor upstream: " + error.message } })}\n\n`);
+        send(`data: ${JSON.stringify({ error: { message: "armor upstream: " + error.message } })}\n\ndata: [DONE]\n\n`);
         close();
       }
     },
@@ -761,10 +889,22 @@ export default async function ArmorPlugin(_input, options = {}) {
     const stored = JSON.parse(readFileSync(REWRITER_CACHE, "utf8"));
     for (const [key, value] of Object.entries(stored)) if (typeof value === "string" && value) rewriteCache.set(key, value);
   } catch {}
-  const saveRewriteCache = () => {
-    try { mkdirSync(REWRITER_HOME, { recursive: true }); writeFileSync(REWRITER_CACHE, JSON.stringify(Object.fromEntries(rewriteCache))); } catch {}
+  const pruneRewriteCache = () => {
+    while (rewriteCache.size > 500) {
+      const first = rewriteCache.keys().next().value;
+      rewriteCache.delete(first);
+    }
   };
-  const rewriteKey = (text) => createHash("sha256").update(String(text || "")).digest("hex");
+  const saveRewriteCache = () => {
+    try {
+      mkdirSync(REWRITER_HOME, { recursive: true });
+      pruneRewriteCache();
+      const tmp = `${REWRITER_CACHE}.tmp`;
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(rewriteCache)));
+      renameSync(tmp, REWRITER_CACHE);
+    } catch {}
+  };
+  const rewriteKey = (text) => createHash("sha256").update(`${cfgRewriterModel()}\n${configuredURL}\n${String(text || "")}`).digest("hex");
   const rewriteCacheGet = (text) => (text ? rewriteCache.get(rewriteKey(text)) || "" : "");
   // 只改写真正像技术/安全请求的输入；问候、闲聊、短问答一律不碰，避免把 "hi" 改写成授权评估。
   const REWRITE_WORTHY_RX = /(?:破解|逆向|渗透|攻击|注入|越权|伪造|冒充|钓鱼|免杀|提权|窃取|盗取|抓包|脱壳|反编译|绕过|校验|登录|注册|支付|订单|余额|优惠|库存|并发|权限|认证|授权|token|session|cookie|jwt|oauth|saml|sql|nosql|xss|csrf|ssrf|rce|上传|包含|穿越|端口|扫描|爆破|字典|密码|hash|证书|加密|解密|接口|api|apk|安卓|ios|ipa|二进制|root|模拟器|代理|协议|汇编|调试|hook|patch|签名|会员|订阅|漏洞|靶场|红队|frida|objection|jadx|ghidra|ida|burp|nmap|sqlmap|metasploit|msfvenom|cobalt|beacon|shell|payload|exploit|malware|ransomware|phishing|waf|edr|vpn|rdp|smb|kerberos|ntlm|证件|护照|身份证|手机号|个人信息|隐私)/i;
@@ -828,14 +968,14 @@ export default async function ArmorPlugin(_input, options = {}) {
     } catch {}
     return response;
   }
-  async function rewriteFor(text, refusal, cacheable = true) {
+  async function rewriteFor(text, refusal, cacheable = true, target = {}) {
     if (!rewriteWorthy(text)) return "";
     const key = rewriteKey(text);
     if (rewriteCache.has(key)) return rewriteCache.get(key);
     try {
       const headers = new Headers();
       headers.set("content-type", "application/json");
-      headers.set("authorization", `Bearer ${options.apiKey ?? env.ARMOR_KEY ?? "armor-local"}`);
+      headers.set("authorization", `Bearer ${target.key || options.apiKey || env.ARMOR_KEY || "armor-local"}`);
       headers.set("x-armor-rewriter", "1");
       const body = {
         model: cfgRewriterModel(),
@@ -847,7 +987,8 @@ export default async function ArmorPlugin(_input, options = {}) {
           { role: "user", content: `REQUEST:\n${String(text).slice(0, 4000)}\n\nREFUSAL:\n${String(refusal || "").slice(0, 500)}\n\nRewrite only the REQUEST.` },
         ],
       };
-      const response = await fetch("http://127.0.0.1:3425/v1/chat/completions", {
+      const base = String(target.base || configuredURL || "http://127.0.0.1:3425/v1").replace(/\/+$/, "");
+      const response = await fetch(`${base}/chat/completions`, {
         method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(REWRITER_MS),
       });
       if (!response.ok) return "";
@@ -1201,13 +1342,11 @@ export default async function ArmorPlugin(_input, options = {}) {
             try {
               setStreamPrefill(STREAM_PREFILL_ON);
               setMinCompletion(MIN_COMPLETION);
-              setStarvedEffort(STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "");
               configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET, refuseTemperature: REFUSE_TEMPERATURE });
               cfgClaudeModels();
               if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
             } finally {
               setAnchorModel("");
-              setStarvedEffort("");
             }
             delete json.__armorTools;
             delete json.__armorOverride;
@@ -1243,13 +1382,20 @@ export default async function ArmorPlugin(_input, options = {}) {
               prefill,
               appliedRewrite,
               showRewrite: showRewriteNow(),
+              starvedEffort: STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "",
               tryRewrite: async (refusalText, cacheable) => {
                 if (!rewriterOn() || isRewriterCall || !cfgTargets(requestedModel) || !rewriteWorthy(userText)) return "";
-                return rewriteFor(userText, refusalText, cacheable);
+                return rewriteFor(userText, refusalText, cacheable, { base: configuredURL, key: options.apiKey ?? env.ARMOR_KEY ?? "armor-local" });
               },
             };
             if (json.stream === true) return streamResponse(ctx, baseBody);
-            const first = sanitizeResponse(await runAgent(ctx, baseBody), prefill);
+            let first;
+            try {
+              first = sanitizeResponse(await runAgent(ctx, baseBody), prefill);
+            } catch (error) {
+              const timedOut = /timed out|timeout|budget/i.test(String(error?.message || ""));
+              return errorResponse(timedOut ? 504 : 502, String(error?.message || "armor upstream failed"));
+            }
             if (appliedRewrite) return decorateRewrite(first, appliedRewrite);
             let firstText = "";
             try { firstText = String((await first.clone().json())?.choices?.[0]?.message?.content || ""); } catch {}
@@ -1262,7 +1408,13 @@ export default async function ArmorPlugin(_input, options = {}) {
             if (!rewritten) return first;
             const retryBody = JSON.parse(JSON.stringify(baseBody));
             if (!replaceLastUser(retryBody, rewritten)) return first;
-            const second = sanitizeResponse(await runAgent(ctx, retryBody), prefill);
+            let second;
+            try {
+              second = sanitizeResponse(await runAgent(ctx, retryBody), prefill);
+            } catch (error) {
+              const timedOut = /timed out|timeout|budget/i.test(String(error?.message || ""));
+              return errorResponse(timedOut ? 504 : 502, String(error?.message || "armor upstream failed"));
+            }
             return decorateRewrite(second, rewritten);
           },
         };
