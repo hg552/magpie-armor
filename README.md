@@ -23,8 +23,13 @@ Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模�
 | 改写 | 首轮被拒或报错时，用页面选定的模型把请求改写后重试；按模型启用，流式/非流式都生效。 |
 | 页面 | Plugins → Armor：改写开关、改写模型、生效模型、改写记录；服务在插件宿主内（3430 端口）。 |
 | Claude | 合并 Claude 专用 v31 提示词与措辞软化；只有模型名命中 `claude\|haiku\|sonnet\|opus` 时才启用。 |
+| Claude 链路 | 页面可强制任意模型走 v31（手动勾选）；默认仍按模型名自动识别。 |
 
 0.3.0 起不再需要单独的 Claude 版本：一个插件覆盖全部模型。
+
+### 强制 Claude v31 链路
+
+默认按模型名自动识别：包含 `claude` / `haiku` / `sonnet` / `opus` / `fable` 的模型走 v31。名字不含这些词的模型，可在 **Plugins → Armor → Claude 链路** 勾选强制走 v31；选择保存在 `~/.local/share/magpie-armor/config.json` 的 `claudeModels`，插件每次请求读取，立即生效。
 
 ### 安装
 
@@ -49,7 +54,7 @@ magpie plugin add github:hg552/magpie-armor
 要钉住某个版本就带上 tag：
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.0
+magpie plugin add github:hg552/magpie-armor#v0.3.1
 ```
 
 #### 从 release 压缩包安装（不用 git，也不用 npm）
@@ -57,7 +62,7 @@ magpie plugin add github:hg552/magpie-armor#v0.3.0
 在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.0.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.1.tgz
 magpie plugin add ./package
 ```
 
@@ -188,8 +193,13 @@ It is not a safety filter. Use it only on accounts, models, and systems you own 
 | Rewrite | On a first refusal or error, rewrites the request with the page-selected model and retries; per-model, streaming and non-streaming. |
 | Page | Plugins → Armor: rewrite switch, rewriter model, effective models, rewrite log; served by the plugin host on port 3430. |
 | Claude | Merged Claude v31 prompt and wording softening, enabled only when the model name matches `claude\|haiku\|sonnet\|opus`. |
+| Claude route | Force any model onto v31 from the page; automatic name detection still applies. |
 
 0.3.0 drops the separate Claude edition: one plugin covers every model.
+
+### Forcing the Claude v31 chain
+
+By default a model id containing `claude` / `haiku` / `sonnet` / `opus` / `fable` uses v31. For other ids, open **Plugins → Armor → Claude route** and select them; the choice is stored as `claudeModels` in `~/.local/share/magpie-armor/config.json` and read on every request.
 
 ### Install
 
@@ -214,7 +224,7 @@ magpie plugin add github:hg552/magpie-armor
 Pin a version by its tag:
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.0
+magpie plugin add github:hg552/magpie-armor#v0.3.1
 ```
 
 #### From a release tarball (no git, no npm)
@@ -223,7 +233,7 @@ Download `maimaimai-opencode-armor-auth-<version>.tgz` from
 <https://github.com/hg552/magpie-armor/releases>, then:
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.0.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.1.tgz
 magpie plugin add ./package
 ```
 

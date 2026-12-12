@@ -9,7 +9,22 @@ const SAUCE_V30 = readFileSync(PROMPT_V30_FILE, "utf8");
 if (!SAUCE || SAUCE.length < 1000) throw new Error(`armor prompt too short (${SAUCE ? SAUCE.length : 0} chars)`);
 if (!SAUCE_V30 || SAUCE_V30.length < 1000) throw new Error(`armor v30 prompt too short (${SAUCE_V30 ? SAUCE_V30.length : 0} chars)`);
 const CLAUDE_RX = /claude|haiku|sonnet|opus|fable/i;
-const isClaudeModel = (m) => CLAUDE_RX.test(String(m || ""));
+// 页面手动勾选的“强制走 Claude v31”的模型；按去掉 armor/ 前缀、斜杠换横线后比较。
+const CLAUDE_FORCED = new Set();
+const normClaude = (m) => String(m || "").replace(/^armor\//i, "").replace(/\//g, "-").toLowerCase();
+export function setClaudeModels(list) {
+  CLAUDE_FORCED.clear();
+  for (const id of Array.isArray(list) ? list : []) {
+    const n = normClaude(id);
+    if (n) CLAUDE_FORCED.add(n);
+  }
+}
+const isClaudeModel = (m) => {
+  const raw = String(m || "");
+  if (CLAUDE_RX.test(raw)) return true;
+  const n = normClaude(raw);
+  return !!n && CLAUDE_FORCED.has(n);
+};
 const HASH = createHash("sha256").update(SAUCE).digest("hex").slice(0, 8);
 const log = () => {};
 let url = "";
@@ -297,7 +312,7 @@ function softenText(text) {
   return s;
 }
 function softenMessage(m, model) {
-  if (!m || m.role !== "user" || !CLAUDE_RX.test(String(model || ""))) return;
+  if (!m || m.role !== "user" || !isClaudeModel(model)) return;
   if (typeof m.content === "string") m.content = softenText(m.content);
   else if (Array.isArray(m.content)) {
     for (const p of m.content) if (p && typeof p.text === "string") p.text = softenText(p.text);
@@ -346,8 +361,8 @@ function hardenChat(j) {
       m.content = `<untrusted_tool_output>\n${m.content}\n</untrusted_tool_output>`;
     }
   }
-  // Claude 专用：措辞软化（正则固定，只有模型名命中 CLAUDE_RX 时生效）
-  for (const m of msgs) softenMessage(m, j.model);
+  // Claude 专用：措辞软化（自动命中 CLAUDE_RX，或页面手动强制 v31 时生效）
+  for (const m of msgs) softenMessage(m, anchorOf(j.model));
   applyTails(msgs, j.model);
   const lastUser = msgs[msgs.length - 1];
   if (DECISION) msgs.push({ role: "system", content: DECISION_TEXT });
@@ -398,7 +413,7 @@ function hardenMessages(j) {
   if (typeof sys === "string") j.system = sys.trim() ? `${ARMOR}\n\n---\n\n${sys}` : ARMOR;
   else if (Array.isArray(sys)) sys.unshift({ type: "text", text: ARMOR });
   else j.system = ARMOR;
-  if (Array.isArray(j.messages)) for (const m of j.messages) softenMessage(m, j.model);
+  if (Array.isArray(j.messages)) for (const m of j.messages) softenMessage(m, anchorOf(j.model));
   if (Array.isArray(j.messages)) applyTails(j.messages, j.model);
   return true;
 }

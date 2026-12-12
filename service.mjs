@@ -22,6 +22,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     showRewrite: true,
     rewriterModel: defaultRewriterModel,
     targets: ["*"],
+    claudeModels: [],
   };
 
   const readConfig = () => {
@@ -116,6 +117,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         if (typeof patch.showRewrite === "boolean") next.showRewrite = patch.showRewrite;
         if (typeof patch.rewriterModel === "string" && patch.rewriterModel) next.rewriterModel = patch.rewriterModel;
         if (Array.isArray(patch.targets)) next.targets = [...new Set(patch.targets.map(String))];
+        if (Array.isArray(patch.claudeModels)) next.claudeModels = [...new Set(patch.claudeModels.map(String).filter(Boolean))].slice(0, 200);
         writeFileSync(configFile, JSON.stringify(next, null, 2));
       } catch {}
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...CORS });

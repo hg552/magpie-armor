@@ -216,6 +216,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="settings" role="tab">设置</button>
     <button class="tab" data-tab="models" role="tab">生效模型 <span class="badge" id="modelBadge">0</span></button>
+    <button class="tab" data-tab="claude" role="tab">Claude 链路 <span class="badge" id="claudeBadge">自动</span></button>
     <button class="tab" data-tab="log" role="tab">改写记录 <span class="badge" id="logBadge">0</span></button>
   </nav>
 
@@ -279,6 +280,19 @@
       </div>
     </section>
 
+    <section class="panel" data-panel="claude">
+      <div class="card">
+        <div class="card-title">强制 Claude v31 链路</div>
+        <div class="card-sub">名字不含 claude / haiku / sonnet / opus / fable 的模型，勾选后也走 v31 提示词、软化、预填，并跳过通用 per-turn tail。</div>
+        <div class="model-list" id="claudeModelsList"></div>
+        <div class="footer">
+          <span>已强制 <b id="claudeCount">0</b> 个</span>
+          <span><button class="ghost" id="claudeAll" type="button">全选</button> <button class="ghost" id="claudeNone" type="button">清空</button></span>
+        </div>
+        <p class="card-hint">自动识别仍然生效；这里用于把名字不含关键词的模型强制切到 v31，或补充自动识别的结果。未勾选时保持自动。</p>
+      </div>
+    </section>
+
     <section class="panel" data-panel="log">
       <div class="card">
         <div class="log-head">
@@ -301,6 +315,7 @@ function cfg() { return S.config || {}; }
 function targets() { return Array.isArray(cfg().targets) ? cfg().targets : ['*']; }
 function isAll() { return targets().includes('*'); }
 function rewriter() { return cfg().rewriterModel || (S.models[0] && S.models[0].id) || ''; }
+function claudeList() { const l = cfg().claudeModels; return Array.isArray(l) ? l : []; }
 
 function renderHeader() {
   const on = cfg().rewrite !== false && (isAll() ? S.targets.length : targets().length) > 0;
@@ -339,6 +354,19 @@ function renderModels() {
   $('targetTotal').textContent = String(S.targets.length);
 }
 
+function renderClaude() {
+  const chosen = claudeList();
+  const auto = (id) => /claude|haiku|sonnet|opus|fable/i.test(String(id || ''));
+  const rows = S.targets.map((m) => (
+    '<label class="row"><input type="checkbox" data-id="' + esc(m.id) + '"' + (chosen.includes(m.id) ? ' checked' : '') + '>' +
+    '<span class="grow"><span class="name">' + esc(m.label) + '</span><span class="id">' + esc(m.id) + '</span></span>' +
+    (auto(m.id) ? '<span class="chip">自动</span>' : '') + '</label>'
+  )).join('') || '<div class="empty">本插件没有可用模型</div>';
+  $('claudeModelsList').innerHTML = rows;
+  $('claudeCount').textContent = String(chosen.length);
+  $('claudeBadge').textContent = chosen.length ? String(chosen.length) : '自动';
+}
+
 function renderLog() {
   const rows = S.log || [];
   $('cacheStat').textContent = '缓存 ' + (S.cache || 0) + ' 条';
@@ -350,7 +378,7 @@ function renderLog() {
   ).join('') || '<div class="empty">还没有改写记录。触发一次拒绝后，这里会出现原文与改写结果。</div>';
 }
 
-function render() { renderHeader(); renderMenu(); renderModels(); renderLog(); }
+function render() { renderHeader(); renderMenu(); renderModels(); renderClaude(); renderLog(); }
 
 async function load() {
   try {
@@ -368,6 +396,9 @@ async function load() {
     $('pillText').textContent = '连接失败';
     $('modelLabel').textContent = '选择模型';
     $('models').innerHTML = '';
+    $('claudeModelsList').innerHTML = '';
+    $('claudeCount').textContent = '0';
+    $('claudeBadge').textContent = '自动';
     $('log').innerHTML = '<div class="empty">无法连接本地服务：' + esc(e && e.message || e) + '<br><button class="ghost" type="button" onclick="load()">重试</button></div>';
   }
 }
@@ -416,6 +447,13 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openMenu(f
 $('search').oninput = renderModels;
 $('selectAll').onclick = () => save({ targets: ['*'] });
 $('selectNone').onclick = () => save({ targets: [] });
+$('claudeModelsList').onchange = () => {
+  const chosen = [...$('claudeModelsList').querySelectorAll('input[data-id]')].filter((x) => x.checked).map((x) => x.dataset.id);
+  save({ claudeModels: chosen });
+};
+$('claudeAll').onclick = () => save({ claudeModels: S.targets.map((m) => m.id) });
+$('claudeNone').onclick = () => save({ claudeModels: [] });
+
 $('models').onchange = (e) => {
   const all = $('models').querySelector('input[data-all]');
   if (e.target === all) {

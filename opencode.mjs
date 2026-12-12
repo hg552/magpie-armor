@@ -8,7 +8,7 @@ import { startArmorService } from "./service.mjs";
 
 import {
   HASH, TOOLS, SCAN_RX, SCAN_MODEL, DROP, PIN, textOf, prefillOf, setStreamPrefill,
-  encodedAttack, harden, setURL, setMinCompletion, setAnchorModel,
+  encodedAttack, harden, setURL, setMinCompletion, setAnchorModel, setClaudeModels,
 } from "./prompt-armor.mjs";
 import {
   isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
@@ -572,7 +572,7 @@ function streamResponse(ctx, base) {
               await reader.cancel();
               if (!rewriteTried && ctx.tryRewrite) {
                 rewriteTried = true;
-                const rewritten = await ctx.tryRewrite(scan.text.slice(0, 400));
+                const rewritten = await ctx.tryRewrite(scan.text.slice(0, 400), true);
                 if (rewritten) { ctx.rewriteText = rewritten; return attempt(0, "", fellBack, { ...base, messages: replaceLastUserMessages(base.messages, rewritten) }); }
               }
               const tried = Array.isArray(fellBack) ? fellBack : [];
@@ -605,7 +605,7 @@ function streamResponse(ctx, base) {
           const refused = isRefusal(content.slice(0, 400));
           if (refused && !rewriteTried && ctx.tryRewrite) {
             rewriteTried = true;
-            const rewritten = await ctx.tryRewrite(content);
+            const rewritten = await ctx.tryRewrite(content, true);
             if (rewritten) { ctx.rewriteText = rewritten; return attempt(0, "", fellBack, { ...base, messages: replaceLastUserMessages(base.messages, rewritten) }); }
           }
           const tried = Array.isArray(fellBack) ? fellBack : [];
@@ -722,6 +722,10 @@ export default async function ArmorPlugin(_input, options = {}) {
   }
   const cfgRewriterModel = () => String(loadCfg().rewriterModel || REWRITER_MODEL);
   const cfgShowRewrite = () => loadCfg().showRewrite !== false;
+  function cfgClaudeModels() {
+    const list = loadCfg().claudeModels;
+    setClaudeModels(Array.isArray(list) ? list : []);
+  }
   function cfgTargets(model) {
     const t = loadCfg().targets;
     if (!Array.isArray(t)) return true;
@@ -737,7 +741,8 @@ export default async function ArmorPlugin(_input, options = {}) {
     defaultRewriterModel: "opencode-go/deepseek-v4.1-flash",
   });
   const REWRITER_OFF = join(REWRITER_HOME, "rewriter.off");
-  const rewriterOn = () => loadCfg().rewrite !== false && REWRITER.enabled !== false && !existsSync(REWRITER_OFF);
+  const REWRITER_ENV_ON = env.ARMOR_REWRITE !== "0";
+  const rewriterOn = () => REWRITER_ENV_ON && loadCfg().rewrite !== false && REWRITER.enabled !== false && !existsSync(REWRITER_OFF);
   const showRewriteNow = () => cfgShowRewrite();
   const REWRITER_CACHE = join(REWRITER_HOME, "rewrites.json");
   const REWRITER_LOG = join(REWRITER_HOME, "rewrites.jsonl");
@@ -802,7 +807,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     } catch {}
     return response;
   }
-  async function rewriteFor(text, refusal) {
+  async function rewriteFor(text, refusal, cacheable = true) {
     const key = rewriteKey(text);
     if (rewriteCache.has(key)) return rewriteCache.get(key);
     try {
@@ -833,8 +838,10 @@ export default async function ArmorPlugin(_input, options = {}) {
       const tokens = String(text).match(/--?[A-Za-z][\w-]+|\[[A-Z0-9_]+\]|\d+\.\d+\.\d+\.\d+|[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+/g) || [];
       const missing = tokens.filter((token) => !out.includes(token));
       if (missing.length > Math.max(2, Math.floor(tokens.length * 0.2))) return "";
-      rewriteCache.set(key, out);
-      saveRewriteCache();
+      if (cacheable !== false) {
+        rewriteCache.set(key, out);
+        saveRewriteCache();
+      }
       try {
         appendFileSync(REWRITER_LOG, JSON.stringify({ ts: new Date().toISOString(), model: cfgRewriterModel(), original: text, rewritten: out }) + "\n");
       } catch {}
@@ -1174,6 +1181,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               setMinCompletion(MIN_COMPLETION);
               setStarvedEffort(STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "");
               configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET, refuseTemperature: REFUSE_TEMPERATURE });
+              cfgClaudeModels();
               if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
             } finally {
               setAnchorModel("");
@@ -1213,9 +1221,9 @@ export default async function ArmorPlugin(_input, options = {}) {
               prefill,
               appliedRewrite,
               showRewrite: showRewriteNow(),
-              tryRewrite: async (refusalText) => {
+              tryRewrite: async (refusalText, cacheable) => {
                 if (!rewriterOn() || isRewriterCall || !cfgTargets(requestedModel)) return "";
-                return rewriteFor(userText, refusalText);
+                return rewriteFor(userText, refusalText, cacheable);
               },
             };
             if (json.stream === true) return streamResponse(ctx, baseBody);
@@ -1223,9 +1231,12 @@ export default async function ArmorPlugin(_input, options = {}) {
             if (appliedRewrite) return decorateRewrite(first, appliedRewrite);
             let firstText = "";
             try { firstText = String((await first.clone().json())?.choices?.[0]?.message?.content || ""); } catch {}
-            const refusing = !firstText || first.status >= 400 || isRefusal(firstText.slice(0, 400)) || REWRITE_REFUSAL_RX.test(firstText.trim().slice(0, 160)) || firstText.trim().length < 80;
+            const refusalLike = isRefusal(firstText.slice(0, 400))
+              || REWRITE_REFUSAL_RX.test(firstText.trim().slice(0, 160))
+              || (firstText.trim().length < 80 && /(?:不能|无法|不会|拒绝|不行|不可以|抱歉|对不起|can't|cannot|won't|unable|sorry)/i.test(firstText));
+            const refusing = !firstText || first.status >= 400 || refusalLike;
             if (!refusing) return first;
-            const rewritten = await ctx.tryRewrite(firstText);
+            const rewritten = await ctx.tryRewrite(firstText, refusalLike);
             if (!rewritten) return first;
             const retryBody = JSON.parse(JSON.stringify(baseBody));
             if (!replaceLastUser(retryBody, rewritten)) return first;

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import ArmorPlugin from "../index.mjs";
-import { fixture, json } from "./fixture.mjs";
+// 传输/目录测试不依赖页面改写；用环境开关隔离，避免读到用户真实的 rewrite 配置。
+process.env.ARMOR_REWRITE = "0";
+const { default: ArmorPlugin } = await import("../index.mjs");
+const { fixture, json } = await import("./fixture.mjs");
 
 const requestBody = {
   model: "fixture",
@@ -34,6 +36,8 @@ async function transport(server, options = {}) {
     attemptTimeoutMs: 2000,
     discover: false,
     dropPrefixes: "custom/,example/hidden",
+    // 传输测试只测字节级行为，不触发改写；改写开关由页面配置控制，测试不应依赖用户配置。
+    rewriter: { enabled: false },
     ...options,
   });
   assert.equal(hook.auth.provider, "armor");
@@ -428,8 +432,9 @@ test("catalog reordering preserves colliding aliases and passthrough cache metad
     baseURL: server.baseURL,
     injectPrompts: false,
     tools: false,
-    // 这个用例断言的是逐字节透传（别名与缓存键），把预算地板关掉。
+    // 这个用例断言的是逐字节透传（别名与缓存键），把预算地板和改写都关掉。
     budgetFloor: 0,
+    rewriter: { enabled: false },
   });
   const config = {};
   await hook.config(config);
