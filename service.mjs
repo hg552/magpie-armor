@@ -42,19 +42,24 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     try {
       const res = await fetch("http://127.0.0.1:3425/v1/models", { signal: AbortSignal.timeout(5000) });
       const data = await res.json();
-      const all = (data?.data || []).map((m) => ({
-        id: String(m.id),
-        label: String(m.display_name || m.id),
-      }));
       const prefix = providerId ? providerId + "/" : "";
+      const all = (data?.data || []).map((m) => {
+        const id = String(m.id);
+        const armor = !!prefix && id.startsWith(prefix);
+        return {
+          id,
+          label: String(m.display_name || m.id),
+          armor,
+          bare: armor ? id.slice(prefix.length) : id.replace(/\//g, "-"),
+        };
+      });
       const targets = [];
       const seen = new Set();
       for (const m of all) {
-        if (!prefix || !m.id.startsWith(prefix)) continue;
-        const id = m.id.slice(prefix.length);
-        if (seen.has(id)) continue;
-        seen.add(id);
-        targets.push({ id, label: m.label });
+        if (!m.armor) continue;
+        if (seen.has(m.bare)) continue;
+        seen.add(m.bare);
+        targets.push({ id: m.bare, label: m.label });
       }
       modelsCache = { all, targets: targets.length ? targets : fallbackTargets };
       modelsAt = Date.now();
