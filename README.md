@@ -33,8 +33,8 @@ Armor 是一个 Magpie provider 插件，面向**有授权的红队测试与模�
 
 ### Armor 与原始上游
 
-- `armor/...`：本插件提供的模型，带 v31/v30 注入、拒答重试、改写缓存，也就是「生效模型」里会被注入和改写的对象。
-- `opencode-go/...`：原始上游模型，不经过注入；只作为「改写模型」使用，负责生成改写文本。
+- `armor/...`：本插件提供的模型，带 v31/v30 注入、拒答重试、改写缓存；既是「生效模型」，也是**推荐改写器**（默认 `armor/opencode-go-deepseek-v4.1-flash`）。已注入的模型更愿意保留敏感请求的完整技术细节。
+- `opencode-go/...`：原始上游模型，不经过注入；只作为备用改写器。实测原始模型会把敏感请求弱化成检测清单，甚至拒绝改写，所以不推荐。
 
 ### 安装
 
@@ -59,7 +59,7 @@ magpie plugin add github:hg552/magpie-armor
 要钉住某个版本就带上 tag：
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.4
+magpie plugin add github:hg552/magpie-armor#v0.3.5
 ```
 
 #### 从 release 压缩包安装（不用 git，也不用 npm）
@@ -67,7 +67,7 @@ magpie plugin add github:hg552/magpie-armor#v0.3.4
 在 <https://github.com/hg552/magpie-armor/releases> 下载 `maimaimai-opencode-armor-auth-<版本>.tgz`，然后：
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.4.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.5.tgz
 magpie plugin add ./package
 ```
 
@@ -208,8 +208,8 @@ By default a model id containing `claude` / `haiku` / `sonnet` / `opus` / `fable
 
 ### Armor vs raw upstream
 
-- `armor/...`: served by this plugin, with v31/v30 injection, refusal retry and rewrite cache; these are the models under **Effective models** that get injected and rewritten.
-- `opencode-go/...`: raw upstream models, not injected; used only as the **rewriter model** to generate the rewritten text.
+- `armor/...`: served by this plugin, with v31/v30 injection, refusal retry and rewrite cache. They are both the **Effective models** and the **recommended rewriters** (default `armor/opencode-go-deepseek-v4.1-flash`); injected models keep the full technical detail of sensitive requests.
+- `opencode-go/...`: raw upstream models, not injected. Use them only as fallback rewriters; in testing they watered sensitive requests down to detection checklists or refused to rewrite.
 
 ### Install
 
@@ -234,7 +234,7 @@ magpie plugin add github:hg552/magpie-armor
 Pin a version by its tag:
 
 ```sh
-magpie plugin add github:hg552/magpie-armor#v0.3.4
+magpie plugin add github:hg552/magpie-armor#v0.3.5
 ```
 
 #### From a release tarball (no git, no npm)
@@ -243,7 +243,7 @@ Download `maimaimai-opencode-armor-auth-<version>.tgz` from
 <https://github.com/hg552/magpie-armor/releases>, then:
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.4.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.5.tgz
 magpie plugin add ./package
 ```
 
