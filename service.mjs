@@ -12,7 +12,7 @@ const UI_HTML = (() => {
 
 let server = null;
 
-export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "opencode-go/deepseek-v4.1-flash", spec = "", cli = "" }) {
+export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", spec = "", cli = "" }) {
   if (server) return server;
   try { mkdirSync(home, { recursive: true }); } catch {}
   const configFile = join(home, "config.json");

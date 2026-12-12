@@ -253,7 +253,7 @@
               <div class="menu-list" id="modelOptions"></div>
             </div>
           </div>
-          <p class="card-hint">改写模型只负责生成改写文本；「生效模型」里的 Armor 模型才是被注入、会被改写的对象。</p>
+          <p class="card-hint">改写模型优先用 Armor（已注入）；原始上游不注入，敏感请求可能被弱化或拒改。「生效模型」里的 Armor 模型才是被改写的对象。</p>
         </div>
 
         <div class="card">
@@ -352,7 +352,7 @@ function renderMenu() {
     '<span class="tag ' + (armorOf(m) ? 'armor' : 'raw') + '">' + (armorOf(m) ? 'Armor' : '原始') + '</span></button>';
   let html = '';
   if (armor.length) html += '<div class="menu-group">Armor（已注入）</div>' + armor.map(opt).join('');
-  html += '<div class="menu-group">原始上游（仅改写器）</div>' + (raw.map(opt).join('') || '<div class="empty">没有额外的原始模型</div>');
+  html += '<div class="menu-group">原始上游（仅备用，不注入）</div>' + (raw.map(opt).join('') || '<div class="empty">没有额外的原始模型</div>');
   $('modelOptions').innerHTML = html;
 }
 

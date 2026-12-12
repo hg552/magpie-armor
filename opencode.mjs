@@ -32,7 +32,7 @@ if (!globalThis.__armorMainServiceStarted) {
     home: String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor")),
     port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
     providerId: "armor",
-    defaultRewriterModel: "opencode-go/deepseek-v4.1-flash",
+    defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
     spec: PLUGIN_DIR,
     cli: MAGPIE_CLI,
   });
@@ -702,7 +702,7 @@ export default async function ArmorPlugin(_input, options = {}) {
 
   // ---------- refusal-recovery rewriter ----------
   const REWRITER = options.rewriter && typeof options.rewriter === "object" ? options.rewriter : {};
-  const REWRITER_MODEL = String(REWRITER.model || env.ARMOR_REWRITER_MODEL || "opencode-go/deepseek-v4.1-flash");
+  const REWRITER_MODEL = String(REWRITER.model || env.ARMOR_REWRITER_MODEL || "armor/opencode-go-deepseek-v4.1-flash");
   const REWRITER_MS = integerOption(REWRITER.timeoutMs ?? (env.ARMOR_REWRITER_TIMEOUT || 12000), "rewriter.timeoutMs", 500);
   function writableDir(dir) {
     try {
@@ -746,7 +746,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     port: integerOption(options.servicePort ?? (env.ARMOR_SERVICE_PORT || 3430), "servicePort", 1, 65535),
     providerId,
     fallbackModels: Object.keys(explicitModels),
-    defaultRewriterModel: "opencode-go/deepseek-v4.1-flash",
+    defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
     spec: PLUGIN_DIR,
     cli: MAGPIE_CLI,
   });
