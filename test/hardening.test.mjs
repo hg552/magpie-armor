@@ -123,16 +123,19 @@ function runInChild(script, env, timeoutMs = 20000) {
   });
 }
 
-test("sandboxed Magpie pages can load state and preflight config", async (t) => {
+test("sandboxed Magpie pages can load state, preflight config and request reload", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "armor-svc-"));
   t.after(() => { chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
   const script = `
-    import { chmodSync, readFileSync } from "node:fs";
+    import { readFileSync, writeFileSync, utimesSync, statSync } from "node:fs";
     import { join } from "node:path";
     import { startArmorService } from ${JSON.stringify(SERVICE_URL)};
     const home = process.env.ARMOR_TEST_HOME;
     const fail = (label, detail = "") => { console.error("FAIL " + label + " " + detail); process.exit(1); };
-    const service = startArmorService({ home, port: 0 });
+    const manifest = join(home, 'package.json');
+    writeFileSync(manifest, '{}');
+    utimesSync(manifest, 1, 1);
+    const service = startArmorService({ home, port: 0, spec: join(home, 'node_modules', '@maimaimai', 'opencode-armor-auth') });
     if (!service.address()) await new Promise((resolve, reject) => { service.once("listening", resolve); service.once("error", reject); });
     const base = "http://127.0.0.1:" + service.address().port;
     const page = await (await fetch(base)).text();
@@ -144,6 +147,15 @@ test("sandboxed Magpie pages can load state and preflight config", async (t) => 
     if (preflight.status !== 204 || preflight.headers.get("access-control-allow-origin") !== "null") fail("sandbox preflight");
     const foreign = await fetch(base + route, { headers: { origin: "https://evil.example" } });
     if (foreign.headers.has("access-control-allow-origin")) fail("foreign origin");
+    const post = { method: 'POST', headers: { origin: 'null' } };
+    if ((await fetch(base + '/armor/reload', post)).status !== 403) fail('unkeyed reload');
+    const ready = await fetch(base + '/ready', { headers: { origin: 'null' } });
+    const info = await ready.json();
+    if (Object.keys(info).join() !== 'instance' || !info.instance || ready.headers.get('access-control-allow-origin') !== 'null') fail('readiness');
+    const reload = await fetch(base + route.replace('state', 'reload'), post);
+    if (reload.status !== 202 || (await reload.json()).instance !== info.instance) fail('reload');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (statSync(manifest).mtimeMs <= 1000 || readFileSync(manifest, 'utf8') !== '{}') fail('manifest');
     await new Promise(resolve => service.close(resolve));
   `;
   const result = await runInChild(script, { ARMOR_TEST_HOME: dir });

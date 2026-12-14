@@ -2,10 +2,8 @@
 // 改写本体在 opencode.mjs 的 fetch 里；这里只读写同一份 config.json / 缓存 / 日志。
 import http from "node:http";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
+import { utimesSync, statSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
-
 const UI_HTML = (() => {
   try { return readFileSync(new URL("./page/ui.html", import.meta.url), "utf8"); }
   catch { return '<!doctype html><meta charset="utf-8"><body style="font:14px system-ui;padding:24px">UI 文件缺失：page/ui.html</body>'; }
@@ -120,6 +118,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   };
   const LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
   const pageKey = randomBytes(32).toString('hex');
+  const instance = randomBytes(16).toString('hex');
   const pageHtml = UI_HTML.replaceAll("fetch('/armor/", "fetch('/" + pageKey + "/armor/");
   function corsHeaders(req) {
     const origin = String(req.headers.origin || "");
@@ -134,7 +133,13 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   }
   server = http.createServer(async (req, res) => {
     let pathname = new URL(req.url, "http://127.0.0.1").pathname;
-    if (pathname.startsWith('/' + pageKey + '/armor/')) pathname = pathname.slice(pageKey.length + 1);
+    const privateRoute = pathname.startsWith('/' + pageKey + '/armor/');
+    if (req.method === 'GET' && pathname === '/ready') {
+      res.writeHead(200, { 'cache-control': 'no-store', 'content-type': 'application/json', 'access-control-allow-origin': 'null' });
+      res.end(JSON.stringify({ instance }));
+      return;
+    }
+    if (privateRoute) pathname = pathname.slice(pageKey.length + 1);
     if (req.method === "OPTIONS") {
       res.writeHead(204, corsHeaders(req));
       res.end();
@@ -167,22 +172,24 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       return;
     }
     if (req.method === "POST" && pathname === "/armor/reload") {
-      res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
-      res.end('{"ok":true}');
-      const bin = [cli, process.env.MAGPIE_CLI, "/Applications/magpie.app/Contents/MacOS/magpie", "/usr/local/bin/magpie", "/opt/homebrew/bin/magpie"]
-        .filter(Boolean)
-        .find((p) => { try { return existsSync(p); } catch { return false; } }) || "magpie";
-      if (spec) {
-        // 无 shell：参数数组直传，spec/bin 里的空格或引号不会被当成命令。
-        // 用定时器代替 shell 的 sleep，顺序保持 off → on。
-        const run = (action) => {
-          try { spawn(bin, ["plugin", action, spec], { detached: true, stdio: "ignore" }).unref(); } catch {}
-        };
+      const reply = (status, data) => {
+        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...corsHeaders(req) });
+        res.end(JSON.stringify(data));
+      };
+      if (!privateRoute && req.headers.origin) return reply(403, { ok: false });
+      if (!spec) return reply(503, { ok: false });
+      // Magpie compares the installed manifest mtime in listStamp(). Keep Armor enabled.
+      try {
+        const manifest = /[\\/]node_modules[\\/]/.test(spec)
+          ? join(spec.split(/[\\/]node_modules[\\/]/)[0], 'package.json')
+          : join(spec, 'package.json');
+        const { atime } = statSync(manifest);
+        reply(202, { ok: true, instance });
         setTimeout(() => {
-          run("off");
-          setTimeout(() => run("on"), 500);
-        }, 400).unref?.();
-      }
+          try { utimesSync(manifest, atime, new Date()); }
+          catch (error) { console.error('[armor] reload:', error.message); }
+        }, 300);
+      } catch { reply(503, { ok: false }); }
       return;
     }
     if (req.method === "POST" && (pathname === "/armor/config" || pathname === "/armor/toggle")) {

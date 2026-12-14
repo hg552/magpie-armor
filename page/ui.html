@@ -1787,42 +1787,32 @@
     showToast('正在重载 Armor 插件…');
     flushSave();
     await state.saveQueue.catch(() => {});
+    const fail = message => {
+      button.disabled = false;
+      button.classList.remove('loading');
+      button.removeAttribute('aria-busy');
+      $('reloadLabel').textContent = '重载插件';
+      setSaveStatus('重载失败', true);
+      showToast(message, 'error');
+    };
+    let previous;
     try {
-      const response = await fetch('/armor/reload', { method: 'POST' });
+      const response = await fetch('/armor/reload', { method: 'POST', signal: AbortSignal.timeout(10000) });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-    } catch (_) {
-      showToast('重载后服务暂时不可用，正在等待恢复…');
+      previous = (await response.json()).instance;
+    } catch (error) {
+      return fail('重载请求失败：' + error.message);
     }
     clearTimeout(state.reloadTimer);
     const started = Date.now();
     const poll = async () => {
-      if (Date.now() - started > 30000) {
-        button.disabled = false;
-        button.classList.remove('loading');
-        button.removeAttribute('aria-busy');
-        $('reloadLabel').textContent = '重载插件';
-        setSaveStatus('重载失败', true);
-        showToast('未能连接重载后的 Armor 服务', 'error');
-        return;
-      }
+      if (Date.now() - started > 385000) return fail('未检测到新的 Armor 服务，请检查插件状态');
+      if (Date.now() - started > 15000) setSaveStatus('等待 Magpie 重启插件宿主…', false);
       try {
-        const response = await fetch('/armor/state', { cache: 'no-store' });
-        if (response.ok) {
-          applyPayload(await response.json());
-          $('loadingState').hidden = true;
-          $('errorState').hidden = true;
-          $('appContent').hidden = false;
-          button.disabled = false;
-          button.classList.remove('loading');
-          button.removeAttribute('aria-busy');
-          $('reloadLabel').textContent = '重载插件';
-          setSaveStatus('已刷新', false);
-          clearTimeout(state.saveTimer);
-          state.saveTimer = setTimeout(() => setSaveStatus('', false), 1600);
-          showToast('Armor 已重载');
-          return;
-        }
-      } catch (_) {}
+        const response = await fetch('/ready', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+        const current = response.ok && (await response.json()).instance;
+        if (current && current !== previous) return location.reload();
+      } catch {}
       state.reloadTimer = setTimeout(poll, 700);
     };
     state.reloadTimer = setTimeout(poll, 1200);
