@@ -1,6 +1,7 @@
 // Armor 页面的本地服务：随插件宿主启动，负责页面、配置、状态和开关。
 // 改写本体在 opencode.mjs 的 fetch 里；这里只读写同一份 config.json / 缓存 / 日志。
 import http from "node:http";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -118,16 +119,22 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     "access-control-max-age": "600",
   };
   const LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+  const pageKey = randomBytes(32).toString('hex');
+  const pageHtml = UI_HTML.replaceAll("fetch('/armor/", "fetch('/" + pageKey + "/armor/");
   function corsHeaders(req) {
     const origin = String(req.headers.origin || "");
-    // 不放行 "null"：沙箱 iframe 的来源就是它，恶意网页可以借此读到本机的改写记录。
+    // Only the sandbox page served by this process knows the private route.
+    if (origin === 'null' && req.url.startsWith('/' + pageKey + '/armor/')) {
+      return { ...CORS, 'access-control-allow-origin': 'null', vary: 'Origin' };
+    }
     if (origin && LOOPBACK_ORIGIN.test(origin)) {
       return { ...CORS, "access-control-allow-origin": origin, vary: "Origin" };
     }
     return CORS;
   }
   server = http.createServer(async (req, res) => {
-    const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    let pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    if (pathname.startsWith('/' + pageKey + '/armor/')) pathname = pathname.slice(pageKey.length + 1);
     if (req.method === "OPTIONS") {
       res.writeHead(204, corsHeaders(req));
       res.end();
@@ -140,7 +147,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         "content-security-policy": "default-src 'self'; connect-src 'self' http://127.0.0.1:" + port + "; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
         ...corsHeaders(req),
       });
-      res.end(UI_HTML);
+      res.end(pageHtml);
       return;
     }
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {

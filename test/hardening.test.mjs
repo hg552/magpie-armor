@@ -123,6 +123,33 @@ function runInChild(script, env, timeoutMs = 20000) {
   });
 }
 
+test("sandboxed Magpie pages can load state and preflight config", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "armor-svc-"));
+  t.after(() => { chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
+  const script = `
+    import { chmodSync, readFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { startArmorService } from ${JSON.stringify(SERVICE_URL)};
+    const home = process.env.ARMOR_TEST_HOME;
+    const fail = (label, detail = "") => { console.error("FAIL " + label + " " + detail); process.exit(1); };
+    const service = startArmorService({ home, port: 0 });
+    if (!service.address()) await new Promise((resolve, reject) => { service.once("listening", resolve); service.once("error", reject); });
+    const base = "http://127.0.0.1:" + service.address().port;
+    const page = await (await fetch(base)).text();
+    const route = page.match(new RegExp("/[a-f0-9]{64}/armor/state"))?.[0];
+    if (!route || page.includes("fetch('/armor/")) fail("sandbox routes");
+    const sandbox = await fetch(base + route, { headers: { origin: "null" } });
+    if (!sandbox.ok || sandbox.headers.get("access-control-allow-origin") !== "null" || !(await sandbox.json()).config) fail("sandbox state");
+    const preflight = await fetch(base + route.replace("state", "config"), { method: "OPTIONS", headers: { origin: "null", "access-control-request-method": "POST" } });
+    if (preflight.status !== 204 || preflight.headers.get("access-control-allow-origin") !== "null") fail("sandbox preflight");
+    const foreign = await fetch(base + route, { headers: { origin: "https://evil.example" } });
+    if (foreign.headers.has("access-control-allow-origin")) fail("foreign origin");
+    await new Promise(resolve => service.close(resolve));
+  `;
+  const result = await runInChild(script, { ARMOR_TEST_HOME: dir });
+  assert.equal(result.code, 0, `页面服务行为不符合预期：${result.err.trim() || result.out.trim()}`);
+});
+
 test("the page service only lets loopback origins read, and reports write failures", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "armor-svc-"));
   t.after(() => { chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
