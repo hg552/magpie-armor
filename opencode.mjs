@@ -719,11 +719,28 @@ function replaceLastUserMessages(messages, text) {
   return copy;
 }
 
+// SSE comments keep the transport active without opening a text/reasoning
+// block, assigning a completion id or committing a buffered attempt.
+function startHeartbeat(controller, signal) {
+  if (signal?.aborted) return () => {};
+  const ms = Math.max(10, Number(process.env.ARMOR_STREAM_HEARTBEAT_MS) || 4000);
+  const timer = setInterval(() => {
+    // A slow reader already has bytes waiting. Never queue extra keepalives.
+    if (controller.desiredSize > 0) controller.enqueue(Buffer.from(": keepalive\n\n"));
+  }, ms);
+  timer.unref?.();
+  const stop = () => {
+    clearInterval(timer);
+    signal?.removeEventListener("abort", stop);
+  };
+  signal?.addEventListener("abort", stop, { once: true });
+  return stop;
+}
+
 function bestOfNStreamResponse(ctx, base) {
-  let activeModel = base.model;
+  const activeModel = base.model;
   let closed = false;
-  let heartbeatTimer = null;
-  const heartbeatMs = Math.max(10, Number(process.env.ARMOR_STREAM_HEARTBEAT_MS) || 4000);
+  let stopHeartbeat;
   const question = ctx.originalUserText || "";
   const strict = { work: WORK_RX.test(question), code: CODE_REQ_RX.test(question) };
   const sampleBase = JSON.parse(JSON.stringify(base));
@@ -740,18 +757,13 @@ function bestOfNStreamResponse(ctx, base) {
         id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000),
         model: activeModel, choices: [{ index: 0, delta, finish_reason: finishReason ?? null }],
       })}\n\n`;
-      const stopHeartbeat = () => { if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; } };
+      stopHeartbeat = startHeartbeat(controller, ctx.signal);
       const close = () => {
         if (closed) return;
         closed = true;
         stopHeartbeat();
         try { controller.close(); } catch { }
       };
-      heartbeatTimer = setInterval(() => {
-        if (closed) { stopHeartbeat(); return; }
-        send(frame("armor-heartbeat", { content: "\u200b", reasoning_content: "\u200b" }, null));
-      }, heartbeatMs);
-      heartbeatTimer.unref?.();
       timing?.begin(activeModel);
       let result;
       try {
@@ -806,7 +818,7 @@ function bestOfNStreamResponse(ctx, base) {
     cancel() {
       if (closed) return;
       closed = true;
-      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+      stopHeartbeat();
       timing?.end("cancelled", { empty: false, truncated: false });
     },
   });
@@ -861,7 +873,6 @@ function streamResponse(ctx, base) {
   let releaseTimer = null;
   let finalOutcome = "";
   let finalMeta = {};
-  const heartbeatMs = Math.max(10, Number(process.env.ARMOR_STREAM_HEARTBEAT_MS) || 4000);
   const finish = (outcome, meta) => {
     if (finalOutcome) return;
     finalOutcome = outcome;
@@ -871,7 +882,7 @@ function streamResponse(ctx, base) {
   const clearRelease = () => { if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = null; } };
   let closed = false;
   let committed = false;
-  let heartbeatTimer = null;
+  let stopHeartbeat;
   // 客户端断开（ReadableStream cancel 或输入 signal abort）时必须中止上游 fetch/读取，
   // 否则上游会继续生成并计费，插件里还会挂着一个没人消费的读取循环。
   const clientAbort = new AbortController();
@@ -900,9 +911,6 @@ function streamResponse(ctx, base) {
     if (ctx.signal.aborted) onParentAbort();
     else ctx.signal.addEventListener?.("abort", onParentAbort, { once: true });
   }
-  const stopHeartbeat = () => {
-    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
-  };
   const stream = new ReadableStream({
     async start(controller) {
       // 客户端是否已经收到过真正的 SSE 终止帧。按整帧匹配（行首行尾都锚定），
@@ -914,25 +922,7 @@ function streamResponse(ctx, base) {
         if (typeof text === "string" && DONE_FRAME_RX.test(text)) doneForwarded = true;
         send(text);
       };
-      // Magpie 网关会暂存/丢弃 delta 为空的 Chat 事件；agent 端又不把纯 reasoning 帧
-      // 计为"事件"，首字前会一直显示"等待首个事件"。所以首拍同时带一个不可见的非空
-      // content 占位（U+200B），任何协议下都立刻产生一个流事件；之后只发 reasoning
-      // 占位，避免在答案里堆多余字符。ARMOR_STREAM_TEXT_HEARTBEAT=0 可关闭正文占位。
-      const TEXT_HEARTBEAT = process.env.ARMOR_STREAM_TEXT_HEARTBEAT !== "0";
-      let heartbeatTick = 0;
-      const heartbeatFrame = (withText) => `data: ${JSON.stringify({
-        id: "armor-heartbeat",
-        object: "chat.completion.chunk",
-        created: Math.floor(Date.now() / 1000),
-        model: activeModel,
-        choices: [{ index: 0, delta: withText ? { content: "\u200b", reasoning_content: "\u200b" } : { reasoning_content: "\u200b" }, finish_reason: null }],
-      })}\n\n`;
-      heartbeatTimer = setInterval(() => {
-        if (closed || committed) { stopHeartbeat(); return; }
-        heartbeatTick += 1;
-        send(heartbeatFrame(TEXT_HEARTBEAT && heartbeatTick === 1));
-      }, heartbeatMs);
-      heartbeatTimer.unref?.();
+      stopHeartbeat = startHeartbeat(controller, streamSignal);
       // 上游可能在发完正文后直接断流而不发 [DONE]，客户端会一直等。
       // close 时兜底补一个，且只补一次。客户端已经取消流时 enqueue/close 会抛错，
       // 这里必须先落标志再兜底，否则收尾会反复抛 TypeError。

@@ -88,39 +88,87 @@ test('turning the fast release off restores the fixed window', async t => {
   await setFastFirstByte(true);
 });
 
-test('a long silent reasoning wait emits SSE heartbeats before the first content', async t => {
+function shortHeartbeat(t) {
   const previous = process.env.ARMOR_STREAM_HEARTBEAT_MS;
-  process.env.ARMOR_STREAM_HEARTBEAT_MS = '30';
+  process.env.ARMOR_STREAM_HEARTBEAT_MS = '20';
   t.after(() => {
     if (previous === undefined) delete process.env.ARMOR_STREAM_HEARTBEAT_MS;
     else process.env.ARMOR_STREAM_HEARTBEAT_MS = previous;
   });
+}
+
+// Keep the upstream blocked until the consumer has actually read two ticks.
+// Checking a concatenated response alone misses buffering until the first token.
+async function readAfterHeartbeats(adapter, release, input = body) {
+  const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+  });
+  const reader = response.body.getReader();
+  try {
+    for (let i = 0; i < 2; i++) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      assert.equal(Buffer.from(value).toString(), ': keepalive\n\n');
+    }
+  } finally {
+    release.resolve();
+    reader.releaseLock();
+  }
+  const chunks = [];
+  for await (const chunk of response.body) chunks.push(chunk);
+  return Buffer.concat(chunks).toString().replace(/^(: keepalive\n\n)*/, '');
+}
+
+test('silent reasoning sends SSE comments without creating content or reasoning', { timeout: 3000 }, async t => {
+  shortHeartbeat(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
   const server = await fixture(t, async response => {
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'private thinking should stay hidden' } }] })}\n\n`);
-    await new Promise(resolve => setTimeout(resolve, 160));
-    response.end(frame('Four') + done);
+    await release.promise;
+    response.write(frame('Four'));
+    await new Promise(resolve => setTimeout(resolve, 70));
+    response.end(frame('!') + done);
   });
   const adapter = await client(server);
   await setFastFirstByte(true);
-  const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  const text = await readAfterHeartbeats(adapter, release);
+  assert.equal(text, frame('Four') + frame('!') + done);
+});
+
+test('a delayed tool call stays tool-only and keeps its upstream id', { timeout: 3000 }, async t => {
+  shortHeartbeat(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const call = { index: 0, id: 'call_1', type: 'function', function: { name: 'sum', arguments: '{}' } };
+  const tool = `data: ${JSON.stringify({ id: 'chatcmpl-1', choices: [{ delta: { tool_calls: [call] }, finish_reason: 'tool_calls' }] })}\n\n`;
+  const server = await fixture(t, async response => {
+    await release.promise;
+    response.writeHead(200, { 'content-type': 'text/event-stream' }).end(tool + done);
   });
-  const text = await response.text();
-  const heartbeats = [...text.matchAll(/data: (\{[^\n]*"armor-heartbeat"[^\n]*\})/g)].map((match) => JSON.parse(match[1]));
-  assert.ok(heartbeats.length >= 2, '等待正文时应持续发送 SSE 心跳事件');
-  const parsed = heartbeats[0];
-  assert.equal(parsed.object, 'chat.completion.chunk');
-  assert.equal(typeof parsed.choices[0].delta.content, 'string');
-  assert.ok(parsed.choices[0].delta.content.length > 0, '首拍必须带非空正文占位，agent 才会把它计为事件');
-  assert.equal(typeof parsed.choices[0].delta.reasoning_content, 'string');
-  assert.ok(parsed.choices[0].delta.reasoning_content.length > 0, '占位必须非空才能穿过 Magpie 网关');
-  for (const later of heartbeats.slice(1)) {
-    assert.equal(later.choices[0].delta.content, undefined, '后续心跳不带正文占位，避免在答案里堆字符');
-  }
-  assert.ok(text.indexOf('armor-heartbeat') < text.indexOf('"content":"Four"'), '心跳必须出现在真正正文之前');
-  assert.doesNotMatch(text, /private thinking should stay hidden/);
-  assert.match(text, /"content":"Four"/);
+  const rows = [];
+  const adapter = await client(server, { onTiming: row => rows.push(row) });
+  const text = await readAfterHeartbeats(adapter, release, { ...body, tools: [{ type: 'function', function: { name: 'sum' } }] });
+  assert.equal(text, tool + done);
+  assert.equal(rows[0].ttftMs, null);
+});
+
+test('best-of-N emits only comments until the chosen answer is ready', { timeout: 3000 }, async t => {
+  shortHeartbeat(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const reply = async response => {
+    await release.promise;
+    jsonReply('Four is the result of adding two and two.')(response);
+  };
+  const server = await fixture(t, reply, reply);
+  const adapter = await client(server, { bestOfN: true, candidates: 2, maxAttempts: 1 });
+  const text = await readAfterHeartbeats(adapter, release);
+  assert.equal(server.requests.length, 2);
+  assert.doesNotMatch(text, /\u200b|reasoning_content|armor-heartbeat/);
+  assert.match(text, /"content":"Four is the result/);
+  assert.ok(text.endsWith(done));
 });
 
 test('hidden reasoning does not queue empty events ahead of visible text', async t => {

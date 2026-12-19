@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 普通流和 Best-of-N 共用 SSE 注释心跳，避免零宽字符在纯工具调用前产生空白消息。保留 `ARMOR_STREAM_HEARTBEAT_MS`，移除 `ARMOR_STREAM_TEXT_HEARTBEAT`。仅按模型事件计时的客户端仍需等待真实输出。
+
 ## 0.3.33 — 前缀缓存、改写快路径与性能调优建议
 
 - **稳定前缀与 Prompt Cache Key**：新增 `prefix-cache.mjs`，流式与非流式聊天按模型和 hardened system 前 2048 字符生成与原版一致的 `prompt_cache_key`，避免更换键值后落入未预热的缓存分片；改写器与选择器也使用各自的固定前缀键，保留调用方已有键。
