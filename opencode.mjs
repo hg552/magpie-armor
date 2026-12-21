@@ -22,7 +22,7 @@ import { redactSecrets, dayKey } from "./privacy.mjs";
 import { promptCacheKeyFor, scopedCacheKeyFor } from "./prefix-cache.mjs";
 import {
   REWRITE_SYSTEM, REWRITE_SYSTEM_ALT, REWRITE_USER_SUFFIX,
-  SELECTOR_SYSTEM, deterministicRewriteTask, clipCandidate, isControlReminder,
+  SELECTOR_SYSTEM, deterministicRewriteTask, clipCandidate, isControlReminder, isCompactionRequest,
 } from "./rewrite-core.mjs";
 
 const PROVIDER = "armor";
@@ -2129,8 +2129,9 @@ export default async function ArmorPlugin(_input, options = {}) {
               }
               const modelChanged = resolvedModel !== null && resolvedModel !== json.model;
               if (resolvedModel) json.model = resolvedModel;
-              if (userText && isControlReminder(userText)) {
-                logEvent(logFile, { u: requestURL.pathname, control: 1 });
+              const compaction = Boolean(userText && isCompactionRequest(userText));
+              if (userText && (isControlReminder(userText) || compaction)) {
+                logEvent(logFile, { u: requestURL.pathname, control: 1, ...(compaction ? { compaction: 1 } : {}) });
                 if (!modelChanged) return fetch(input, upstreamInit);
                 headers.delete("content-length");
                 return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
@@ -2199,8 +2200,9 @@ export default async function ArmorPlugin(_input, options = {}) {
               headers.delete("content-length");
               return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
             }
-            if (userText && isControlReminder(userText)) {
-              logEvent(logFile, { u: requestURL.pathname, control: 1 });
+            const compaction = Boolean(userText && isCompactionRequest(userText));
+            if (userText && (isControlReminder(userText) || compaction)) {
+              logEvent(logFile, { u: requestURL.pathname, control: 1, ...(compaction ? { compaction: 1 } : {}) });
               if (!modelChanged) return fetch(input, upstreamInit);
               headers.delete("content-length");
               return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });

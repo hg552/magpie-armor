@@ -179,6 +179,37 @@ test("Responses API experimental persistent reasoning passes through unchanged",
   assert.deepEqual(sent.tools, [{ type: "clock" }]);
 });
 
+test("Responses compaction prompts and checkpoints bypass the leak guard", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const leakSource = readFileSync(new URL("../retry-policy.mjs", import.meta.url), "utf8")
+    .split(/\r?\n/).find((line) => line.includes("const LEAK_RX"));
+  const reply = () => json(200, { ok: true, compaction: "forwarded" });
+  const server = await fixture(t, reply(), reply());
+  const hook = await ArmorPlugin({}, {
+    baseURL: server.baseURL,
+    discover: false,
+    models: { "codex-gpt-6.3-astra": { name: "GPT-6.3 Astra", reasoning: true } },
+    modelMap: { "codex-gpt-6.3-astra": "codex/gpt-6.3-astra" },
+    rewriter: { enabled: false },
+  });
+  const loader = await hook.auth.loader(async () => ({ type: "api", key: "fixture-key" }));
+  const prompts = [
+    `<conversation-checkpoint>\n<summary>## Objective\n- continue work</summary>\n<recent-context>${leakSource}</recent-context>\n</conversation-checkpoint>`,
+    `Here is the conversation so far:\n\n<conversation>\n${leakSource}\n</conversation>\n\nCreate a new anchored summary from the conversation history.`,
+  ];
+  for (const input of prompts) {
+    const response = await loader.fetch(loader.baseURL + "/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "armor/codex-gpt-6.3-astra", input, stream: false }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, compaction: "forwarded" });
+  }
+  assert.equal(server.requests.length, 2);
+  assert.equal(server.requests.every((r) => r.url === "/v1/responses"), true);
+});
+
 test("Responses leak guard answers in Responses shape", async (t) => {
   const server = await fixture(t);
   const hook = await ArmorPlugin({}, {

@@ -67,3 +67,23 @@ export function isControlReminder(text) {
   if (!value) return false;
   return CONTROL_REMINDER_RX.some((rx) => rx.test(value));
 }
+
+// Context compaction prompts and post-compaction checkpoints are internal client requests, not
+// user tasks. Older prompts embed the whole transcript, so a conversation that read this repo's
+// LEAK_RX source can match the leak guard and replace the summary with LEAK_REPLY.
+export function isCompactionRequest(text) {
+  const value = String(text || "");
+  if (!value) return false;
+  const head = value.slice(0, 4096);
+  const tail = value.slice(-8192);
+  if (/<conversation-checkpoint>/i.test(head)) return true;
+  if (/You MUST summarize the conversation above/i.test(head)) return true;
+  if (/Update the existing checkpoint in the conversation above/i.test(head)) return true;
+  if (/Summarize only what the user and the assistant said and did/i.test(head)) return true;
+  if (/Your task is to create a detailed summary of the conversation/i.test(head)) return true;
+  if (/Summarize the conversation above/i.test(head)) return true;
+  if (/Here is the conversation so far:/i.test(head) &&
+      /(?:Create a new anchored summary|Update the existing checkpoint|You MUST summarize)/i.test(tail)) return true;
+  if (/Create a new anchored summary/i.test(tail) && /<conversation>/i.test(value)) return true;
+  return false;
+}
