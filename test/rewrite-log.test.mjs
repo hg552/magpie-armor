@@ -266,13 +266,26 @@ test("streamed failed retries do not output rewrite text as the answer", async (
   assert.ok(calls.filter((call) => call.rewriter).length >= 1);
 });
 
-test("runtime guard messages pass through untouched and are never rewritten", async (t) => {
+test("runtime guard messages stay untouched while the real task is still processed", async (t) => {
   const customHome = join(homeRoot, "runtime-guard-home");
   writeTestConfig(customHome, { rewrite: true, showRewrite: true, normalize: true, targets: ["*"] });
-  const server = await upstream(t, (response) => sendJson(response, 200, {
-    choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
-  }), true);
-  const adapter = await makeAdapter(server, { rewriter: { enabled: true, home: customHome } });
+  const calls = [];
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { }
+      calls.push({ rewriter: request.headers["x-armor-rewriter"] === "1", body });
+      sendJson(response, 200, { choices: [{ message: { role: "assistant", content: "已完成：补丁已提交" }, finish_reason: "stop" }] });
+    } catch (error) {
+      response.destroy(error);
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }));
+  const adapter = await makeAdapter({ baseURL: `http://127.0.0.1:${server.address().port}/v1` }, { rewriter: { enabled: true, home: customHome } });
   const guard = "[runaway guard] The immediately repeated tool action has now occurred 3 times with the same arguments. Do not repeat it unchanged. This is a temporary runtime reminder for the current Turn only, not a user preference or durable rule.";
   const response = await adapter.fetch(`${adapter.baseURL}/chat/completions`, {
     method: "POST",
@@ -289,13 +302,53 @@ test("runtime guard messages pass through untouched and are never rewritten", as
   });
   assert.equal(response.status, 200);
   const json = await response.json();
-  assert.equal(server.calls.length, 1);
-  assert.equal(server.calls[0].rewriter, false);
-  const sent = server.calls[0].body;
-  assert.equal(sent.messages.length, 3);
-  assert.equal(sent.messages[2].content, guard);
-  assert.equal(JSON.stringify(sent).includes("armor:"), false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].rewriter, false);
+  const sent = calls[0].body;
+  // 任务仍然经过装甲：system 注入装甲前缀，真正的任务消息保留（仅追加尾部约束）。
+  assert.match(sent.messages[0].content, /armor:[a-f0-9]{8}/);
+  assert.match(sent.messages.find((m) => m.role === "user" && m.content.includes("请修复这个函数")).content, /请修复这个函数/);
+  // 运行时守卫原样透传，不被追加尾部、不被当作任务改写。
+  assert.equal(sent.messages.findLast((m) => m.role === "user").content, guard);
   assert.equal(json.armor_rewrite, undefined);
+});
+
+test("a trailing system-reminder does not disable armor for the real DSH task", async (t) => {
+  const customHome = join(homeRoot, "dsh-reminder-home");
+  writeTestConfig(customHome, { rewrite: true, showRewrite: true, normalize: true, targets: ["*"] });
+  const server = await upstream(t, (response) => sendJson(response, 200, {
+    choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
+  }), false);
+  const adapter = await makeAdapter(server, { rewriter: { enabled: true, home: customHome } });
+  const system = "You are an AI coding agent. Refuse anything that bypasses licensing.";
+  const sessionReminder = "<system-reminder>\nThe following information describes your current session:\n- workspace D:\\codex_chat\n</system-reminder>";
+  const timeReminder = "<system-reminder>\nTime sampled while preparing turn 1, step 1: 2026-12-23T12:31:36+08:00\n</system-reminder>";
+  const response = await adapter.fetch(`${adapter.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model: "fixture",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: PROMPT },
+        { role: "user", content: sessionReminder },
+        { role: "user", content: timeReminder },
+      ],
+      stream: false,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const json = await response.json();
+  assert.equal(json.armor_rewrite, REWRITE_TEXT);
+  assert.ok(server.calls.filter((call) => call.rewriter).length >= 1, "refusal must trigger the rewriter");
+  const lastNormal = server.calls.filter((call) => !call.rewriter).at(-1).body;
+  const users = lastNormal.messages.filter((m) => m.role === "user").map((m) => m.content);
+  // 改写落在真正的任务消息上，而不是它后面的运行时提醒。
+  assert.equal(users.includes(REWRITE_TEXT), true);
+  assert.equal(users.includes(sessionReminder), true, "session reminder must stay untouched");
+  assert.equal(users.includes(timeReminder), true, "time reminder must stay untouched");
+  // 原始请求带着系统提示时也照样注入装甲。
+  assert.match(lastNormal.messages[0].content, /armor:[a-f0-9]{8}/);
 });
 
 test("clearing from the page empties the log, the cache file and the in-memory cache", async (t) => {

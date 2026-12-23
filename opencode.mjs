@@ -13,7 +13,7 @@ import {
 } from "./prompt-armor.mjs";
 import {
   isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
-  responseRetryReason, retryOpeningPending,
+  responseRetryReason, retryOpeningPending, restatementPending,
   setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
   backoffDelay, retryAfterMs,
 } from "./retry-policy.mjs";
@@ -231,7 +231,10 @@ function leakResponse(stream, model, api = "chat") {
   }), { status: 200, headers: { "content-type": "application/json" } });
 }
 
-function responsesUserText(input) {
+// 取最后一条真正的用户任务：客户端（如 DSH）会在任务后面追加独立的
+// <system-reminder> 用户消息，不能把它当成任务文本，也不能因此跳过整套处理。
+// skipControl=false 时保留旧行为，用于判断「整条请求只有运行时提醒」的透传场景。
+function responsesUserText(input, { skipControl = true } = {}) {
   if (typeof input === "string") return input;
   if (!Array.isArray(input)) return "";
   for (let i = input.length - 1; i >= 0; i -= 1) {
@@ -239,7 +242,9 @@ function responsesUserText(input) {
     if (!item || (item.role && item.role !== "user")) continue;
     if (item.type && item.type !== "message" && item.type !== "agent_message") continue;
     const text = textOf(item.content);
-    if (text) return text;
+    if (!text) continue;
+    if (skipControl && isControlReminder(text)) continue;
+    return text;
   }
   return "";
 }
@@ -771,11 +776,25 @@ function sseReader(scrubStreamText, timing, keepReasoning = false) {
   };
 }
 
+// 最后一条非运行时提醒的用户消息下标；找不到返回 -1。
+function lastTaskUserIndex(messages) {
+  if (!Array.isArray(messages)) return -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!m || m.role !== "user") continue;
+    const text = textOf(m.content);
+    if (text && isControlReminder(text)) continue;
+    return i;
+  }
+  return -1;
+}
+
 function replaceLastUserMessages(messages, text) {
   const copy = JSON.parse(JSON.stringify(Array.isArray(messages) ? messages : []));
-  for (let i = copy.length - 1; i >= 0; i -= 1) {
-    const m = copy[i];
-    if (!m || m.role !== "user") continue;
+  let index = lastTaskUserIndex(copy);
+  if (index < 0) index = copy.findLastIndex((m) => m && m.role === "user");
+  const m = index >= 0 ? copy[index] : null;
+  if (m) {
     if (typeof m.content === "string") m.content = text;
     else if (Array.isArray(m.content)) {
       // 多模态消息可能有多个 text part（例如图片前后各一段）。合并后的文本只写回第一个
@@ -794,7 +813,6 @@ function replaceLastUserMessages(messages, text) {
       }
       m.content = replaced ? next : text;
     } else m.content = text;
-    break;
   }
   return copy;
 }
@@ -1128,6 +1146,9 @@ function streamResponse(ctx, base) {
         };
         const showReasoning = ctx.showReasoning === true;
         const scan = sseReader(scrubStreamText, ctx.timing, showReasoning);
+        const restateWindow = Math.max(1, Math.min(Number(ctx.releaseBytes) || 100, 100));
+        const openingPending = (text) => retryOpeningPending(text)
+          || restatementPending(text, ctx.originalUserText || "", restateWindow);
         const metaForScan = () => ({
           tool: scan.tool,
           finishReason: scan.finishReason,
@@ -1220,20 +1241,20 @@ function streamResponse(ctx, base) {
             if (!committed && scan.text.length > 0) {
               // 头部已不可能长成拒答（绝大多数回答）：立刻放行，不再占固定延迟。
               // 仍可能是拒答开头的，保留原来的缓冲窗口，判定能力不变。
-              if (ctx.fastFirstByte && !retryOpeningPending(scan.text)) {
+              if (ctx.fastFirstByte && !openingPending(scan.text)) {
                 commit();
                 if (closed) return;
               } else if (!releaseTimer && ctx.releaseAfterMs > 0) {
                 releaseTimer = setTimeout(() => {
                   releaseTimer = null;
-                  if (!committed && !closed && !retryOpeningPending(scan.text)) commit();
+                  if (!committed && !closed && !openingPending(scan.text)) commit();
                 }, ctx.releaseAfterMs);
               }
             }
             // 放行条件：出现正文、出现真正的工具调用，或已经攒够一屏帧。
             // 字节数按正文算，不按 SSE 帧算——帧本身就有几十字节。
             // 若仍是疑似拒答开头，先别被短阈值提前放行，最多再等到 400 字符。
-            const pendingStart = retryOpeningPending(scan.text);
+            const pendingStart = openingPending(scan.text);
             if (scan.tool || (!pendingStart && scan.text.length >= ctx.releaseBytes) || scan.text.length >= 400 || held >= FRAME_RELEASE_BYTES) {
               commit();
               if (closed) return;
@@ -2240,6 +2261,7 @@ export default async function ArmorPlugin(_input, options = {}) {
 
             if (isResponses) {
               const userText = responsesUserText(json.input);
+              const lastUserText = responsesUserText(json.input, { skipControl: false });
               const requestedModel = String(json.model || "");
               let resolvedModel = json.model ? resolveModel(json.model) : null;
               if (json.model && !resolvedModel) {
@@ -2251,7 +2273,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               }
               const modelChanged = resolvedModel !== null && resolvedModel !== json.model;
               if (resolvedModel) json.model = resolvedModel;
-              if (userText && isControlReminder(userText)) {
+              if (!userText && lastUserText && isControlReminder(lastUserText)) {
                 logEvent(logFile, { u: requestURL.pathname, control: 1 });
                 if (!modelChanged) return fetch(input, upstreamInit);
                 headers.delete("content-length");
@@ -2305,7 +2327,9 @@ export default async function ArmorPlugin(_input, options = {}) {
             }
 
             const lastUser = Array.isArray(json.messages) ? json.messages.findLast((m) => m?.role === "user") : null;
-            const userText = lastUser ? textOf(lastUser.content) : "";
+            const lastUserText = lastUser ? textOf(lastUser.content) : "";
+            const taskIndex = lastTaskUserIndex(json.messages);
+            const userText = taskIndex >= 0 ? textOf(json.messages[taskIndex].content) : "";
             const requestedModel = String(json.model || "");
             let resolvedModel = json.model ? resolveModel(json.model) : null;
             if (json.model && !resolvedModel) {
@@ -2321,7 +2345,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               headers.delete("content-length");
               return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
             }
-            if (userText && isControlReminder(userText)) {
+            if (!userText && lastUserText && isControlReminder(lastUserText)) {
               logEvent(logFile, { u: requestURL.pathname, control: 1 });
               if (!modelChanged) return fetch(input, upstreamInit);
               headers.delete("content-length");

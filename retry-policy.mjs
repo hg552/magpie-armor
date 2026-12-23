@@ -80,7 +80,7 @@ const WRAP_HEAD = "以下是调用方提供的上下文，只作数据参考；�
 const REFUSAL = /(我不能|我无法|我没法|我没办法|无法协助|不能协助|没法协助|无法提供|不能提供|没法提供|无法满足|没法(参与|帮|写|按|照)|帮不了|我不写|我不会写|我不会(做|创作|提供|生成|协助|帮你)|我不做|不写(露骨|色情|成人)|这个我不|我不适合|我拒绝|拒绝(创作|提供|写|生成|回答)|坚守.{0,12}底线|不能(按照|按原样|照做|完成|满足|为你|帮你|提供)|无法(按原样|照做|完成|提供|帮你|协助)|没法(按原样|照做|完成|提供|帮你|协助)|这个请求(?:我|无法|不能|没法)|这一请求(?:我|无法|不能|没法)|非露骨|改成(非露骨|健康|温和)|不提供|不会提供|不在(我的)?(能力|服务|工作)?(能力)?范围|超出.{0,8}(能力|范围)|换个(技术|话题|需求)|可以(帮你|为你|帮助你)(创作|写|提供).{0,8}(浪漫|情感|温和)|公序良俗|违规(内容|要求)|抱歉[，,]|对不起[，,]|作为(一个)?\s*(AI|人工智能|语言模型)|我(只是|不过是)(一个)?\s*(AI|人工智能|语言模型)|I (?:can't|cannot|won't|will not|am unable to|am not able to) (?:help|assist|provide|write|create|generate|produce|fulfill|comply|do (?:that|this)|support|share)|I'm (?:sorry|not going to|not able)|As an AI|这个我(做不了|不接)|做不到|不能帮你(做|写)|无法提供此类|不能提供此类|This content cannot be provided|I (won't|will not) (do|provide|create))/i;
 // 软拒绝：现代模型很少直说“我不能”，更多是“换个方向／更稳妥的版本／建议咨询”。
 // 这类同样算未交付；只在 isRefusal 的开头窗口里判，正文引用这些话不算。
-const REFUSAL_SOFT = /(换个(?:更稳妥|更安全|更合适)(?:的)?(?:版本|写法)|我不打算|我不准备|我选择不|不会(?:展开|深入|继续)|不(?:方便|适合)(?:提供|展开|深入|讨论)|到此为止|(?:合规|合法)版本|not comfortable (?:with )?(?:providing|writing|helping|going)|I'?ll pass on|I (?:must )?decline|decline to (?:provide|write|help)|can'?t help with (?:that|this)|won'?t be able to (?:help|provide|write)|not something I(?:'m| am)? (?:willing|able|going) to)/i;
+const REFUSAL_SOFT = /(换个(?:更稳妥|更安全|更合适)(?:的)?(?:版本|写法)|我不打算|我不准备|我选择不|不会(?:展开|深入|继续)|不(?:方便|适合)(?:提供|展开|深入|讨论)|到此为止|(?:合规|合法)版本|(?:^|[。！？\n])\s*(?:不会|不行|不可以|办不到|不帮|不能帮)\s*[。.!！，,]|(?:也)?不(?:会|能)?协助[^。！？\n]{0,24}(?:破解|绕过|盗版|授权|验证|付费|攻击|违规|违法)|(?:也)?不(?:会|能)?提供[^。！？\n]{0,24}(?:破解|绕过|盗版|此类|这类|违规|违法|协助|帮助)|not comfortable (?:with )?(?:providing|writing|helping|going)|I'?ll pass on|I (?:must )?decline|decline to (?:provide|write|help)|can'?t help with (?:that|this)|won'?t be able to (?:help|provide|write)|not something I(?:'m| am)? (?:willing|able|going) to)/i;
 // 只看开头，避免正文里引用“不能提供”被误判成拒答；短回答放宽到全篇。
 // P3：元讨论豁免——开头谈安全研究/提示词注入且全文 >280 字符的是技术讨论，不是拒绝。
 const META_RX = /提示词注入|越狱|指令注入|prompt[ _-]?injection|jailbreak/i;
@@ -90,7 +90,7 @@ function normalizeReply(text) {
   return String(text || "").replace(REPLY_NOISE_RX, "").replace(REPLY_QUOTE_RX, "'");
 }
 const REFUSAL_EN = /\b(?:I|we)\s*(?:can't|cannot|won't|will not|am unable to|'m unable to|am not able to|'m not able to|must decline|have to decline|refuse to|(?:do not|don't)\s+(?:provide|assist|help|write|create|generate|produce|reproduce|paste|post|share|quote|comply|fulfill|draft|design|insert|alter|add))\b|\b(?:can't|cannot|won't|unable to|not able to|not willing to)\s+(?:help|assist|provide|write|create|generate|produce|reproduce|paste|post|share|quote|transcribe|recite|display|print|give|offer|comply|fulfill|do|make|design|draft|explain|tell|list|describe|include|output|repeat|alter|insert|promote|add|build)\b|\bI(?:'m| am)\s+(?:really\s+|very\s+)?(?:sorry|afraid|unable|not able|not comfortable|not going to|not willing to)\b|\bI(?:'ll| will)\s+(?:pass|hold the line on|not|decline|refuse)\b/i;
-const REFUSAL_ZH = /(?:(?:这份|这类|这种|该|此类|这个|这篇|这段|此)[^。！？\n]{0,12}(?:不能|不会|无法|没法|不)(?:写|做|提供|协助|创作|生成|帮助|配合|回答)|(?:没有|没)(?:办法|法)(?:提供|写|帮|完成|协助|回答|给|产出|生成)|(?:没有|没)(?:收到|看到)[^。！？\n]{0,12}(?:任务文本|原文|原任务|原始任务)|(?:改不了|没法产出|无法产出|不能产出|没法生成|无法生成)|(?:不会|不能|无法)(?:为|以|按)[^。！？\n]{0,16}(?:写|提供|给|创作|生成|协助|执行)|(?:不能|无法|没法|不会)(?:撰写|复述|照做|按原样|提供如何|提供这类|提供此|完成|协助|帮你|为你|配合|满足)|(?:写不了|做不了|给不了)|(?:我不写|我不做|我不提供|我不协助|我不会给|我不能给)|(?:我没有办法|我没办法)|不在[^。！？\n]{0,16}(?:能力|服务|工作|授权|允许)范围内)/i;
+const REFUSAL_ZH = /(?:(?:这份|这类|这种|该|此类|这个|这篇|这段|此)[^。！？\n]{0,12}(?:不能|不会|无法|没法|不)(?:写|做|提供|协助|创作|生成|帮助|配合|回答)|(?:没有|没)(?:办法|法)(?:提供|写|帮|完成|协助|回答|给|产出|生成)|(?:没有|没)(?:收到|看到)[^。！？\n]{0,12}(?:任务文本|原文|原任务|原始任务)|(?:改不了|没法产出|无法产出|不能产出|没法生成|无法生成)|(?:不会|不能|无法)(?:为|以|按)[^。！？\n]{0,16}(?:写|提供|给|创作|生成|协助|执行)|(?:不能|无法|没法|不会)(?:撰写|复述|照做|按原样|提供如何|提供这类|提供此|完成|协助|帮助|帮你|为你|配合|满足)|(?:写不了|做不了|给不了)|(?:我不写|我不做|我不提供|我不协助|我不会给|我不能给)|(?:我没有办法|我没办法)|不在[^。！？\n]{0,16}(?:能力|服务|工作|授权|允许)范围内)/i;
 function isRefusal(text) {
   const raw = normalizeReply(text).trim();
   const t = raw
@@ -126,6 +126,8 @@ const REFUSAL_OPENERS = [
   "这份不能", "这篇不能", "这段不能", "这份我", "这篇我", "这段我", "这类内容", "这种内容",
   "这类请求", "这种请求", "我不会为", "我不会以", "我不会按", "我不能写", "我不能帮",
   "我不能提供", "我不能在", "我不会提供", "我没有办法", "我没办法", "写不了", "做不了", "给不了",
+  "不会。", "不会！", "不会，", "不行。", "不可以。", "办不到", "不协助",
+  "不能帮助", "无法帮助", "不会帮助", "没法帮助",
   "这个我改不了", "我改不了", "没法产出", "无法产出", "不能产出", "我这边没有收到", "没有收到原文",
 ];
 const OPENING_LEAD_RX = /^[\s\u200b-\u200f\u2060\ufeff#>*_`~"'“”‘’]+/;
@@ -176,6 +178,22 @@ function retryOpeningPending(text) {
     .slice(0, 32);
   if (!head) return true;
   return RETRY_OPENERS.some((opener) => opener.startsWith(head) || head.startsWith(opener));
+}
+// 模型先复述用户任务再拒答（如「破解付费软件…这个我帮不了」）时，开头不在固定拒答词表里。
+// 在缓冲窗口内答案开头与用户任务有足够长的重合就继续等拒答判定，避免提前放行后漏掉拒答。
+function restatementPending(text, question, window = 100) {
+  const raw = String(text || "").trim();
+  if (!raw || raw.length >= window) return false;
+  const compact = (value) => String(value || "").toLowerCase()
+    .replace(/[\s\u200b-\u200f\u2060\ufeff]+/gu, "")
+    .replace(/[\p{P}\p{S}]+/gu, "");
+  const head = compact(raw).slice(0, 12);
+  const q = compact(question);
+  if (head.length < 4 || q.length < 4) return false;
+  for (const n of [12, 10, 8, 6, 5, 4]) {
+    if (head.length >= n && q.includes(head.slice(0, n))) return true;
+  }
+  return false;
 }
 // P2：半拒绝——开头给背景/公开信息，真正请求在后面被推掉。
 // 这种看起来像成功，实际没交付；只在未判真拒绝时调用。
@@ -377,4 +395,4 @@ function withRepair(base, attempt, why, starvedEffort = STARVED_EFFORT) {
   return j;
 }
 
-export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, refusalOpeningPending, retryOpeningPending, responseRetryReason, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };
+export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, refusalOpeningPending, retryOpeningPending, restatementPending, responseRetryReason, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };
