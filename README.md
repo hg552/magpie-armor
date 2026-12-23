@@ -271,6 +271,8 @@ magpie provider models armor +<模型名> [+<模型名> ...]
 
 插件页「生效模型」也会显示当前已暴露的 Armor 模型数量和这条命令提示。
 
+「改写模型」和「AI 审核模型」选择器不受这个上限影响：页面除了 `/v1/models` 之外，还会合并 Armor 插件自己发现的模型别名，所以自己添加到 Armor 的 opendesign 等模型也会出现在选择器里（Armor 分组）。
+
 **Agent 的运行时提醒会被改写吗？**
 
 不会。以 `[runaway guard]`、`[system-reminder]` 等开头的运行时控制消息会原样透传，不进入规范化或改写流程。

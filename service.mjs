@@ -268,14 +268,47 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     modelsPending = loadModels().finally(() => { modelsPending = null; });
     return modelsPending;
   }
+  // 插件自己发现的 Armor 模型别名不受 Magpie /v1/models 的 24 模型暴露上限影响。
+  // 把它们并进目录，改写模型 / AI 审核模型选择器才能选到自己添加的模型（如 opendesign）。
+  async function loadOwnModels(prefix) {
+    let rows = [];
+    try {
+      rows = typeof hooks?.armorCatalog === "function" ? await hooks.armorCatalog() : [];
+    } catch { rows = []; }
+    if (!Array.isArray(rows)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const row of rows) {
+      const bare = String(row?.bare || row?.id || "").trim();
+      if (!bare || seen.has(bare)) continue;
+      seen.add(bare);
+      out.push({
+        id: prefix ? prefix + bare : bare,
+        label: String(row?.label || row?.name || bare),
+        armor: !!prefix,
+        bare: prefix ? bare : bare.replace(/\//g, "-"),
+      });
+    }
+    return out;
+  }
   async function loadModels() {
+    const prefix = providerId ? providerId + "/" : "";
+    const own = await loadOwnModels(prefix);
+    const mergeOwn = (all) => {
+      const ids = new Set(all.map((m) => m.id));
+      for (const m of own) {
+        if (ids.has(m.id)) continue;
+        ids.add(m.id);
+        all.push(m);
+      }
+      return all;
+    };
     try {
       const res = await fetch(`${activeGatewayURL || resolvedGatewayURL}/models`, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) throw new Error(`catalog HTTP ${res.status}`);
       const data = await res.json();
       if (!Array.isArray(data?.data)) throw new Error("invalid catalog");
-      const prefix = providerId ? providerId + "/" : "";
-      const all = data.data.map((m) => {
+      const all = mergeOwn(data.data.map((m) => {
         const id = String(m.id);
         const armor = !!prefix && id.startsWith(prefix);
         return {
@@ -284,7 +317,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
           armor,
           bare: armor ? id.slice(prefix.length) : id.replace(/\//g, "-"),
         };
-      });
+      }));
       const targets = [];
       const seen = new Set();
       for (const m of all) {
@@ -306,8 +339,20 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       modelsAt = Date.now();
     } catch {
       modelsAt = 0;
-      modelsCache = modelsCache.all.length ? { ...modelsCache, stale: true }
-        : { all: fallbackTargets, targets: fallbackTargets, stale: true };
+      if (modelsCache.all.length) {
+        modelsCache = { ...modelsCache, stale: true };
+      } else {
+        const all = mergeOwn([...fallbackTargets]);
+        const targets = [];
+        const seen = new Set();
+        for (const m of all) {
+          const bare = m.bare || String(m.id).replace(/\//g, "-");
+          if (seen.has(bare)) continue;
+          seen.add(bare);
+          targets.push({ id: bare, label: m.label });
+        }
+        modelsCache = { all, targets: targets.length ? targets : fallbackTargets, stale: true };
+      }
     }
     return modelsCache;
   }

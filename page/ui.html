@@ -2409,7 +2409,7 @@
     clear(options);
     const addGroup = (label, items, kind) => {
       if (!items.length) return;
-      options.appendChild(create('div', 'picker-group', label));
+      options.appendChild(create('div', 'picker-group', label + ' · ' + items.length));
       items.forEach((model) => {
         const option = create('button', 'model-option' + (modelId(model) === current ? ' selected' : ''));
         option.type = 'button';
@@ -2429,6 +2429,18 @@
   function renderModelPicker() {
     renderPicker('rewrite');
     renderPicker('review');
+  }
+
+  // 打开选择器时把当前保存的模型滚进可视区：原始上游 / 自建供应商模型不再被长列表挡住。
+  function revealSelectedOption(name) {
+    const options = $(MODEL_PICKERS[name].options);
+    const selected = options.querySelector('.model-option.selected');
+    if (!selected) return;
+    const box = options.getBoundingClientRect();
+    const row = selected.getBoundingClientRect();
+    if (!box.height) return;
+    if (row.top < box.top) options.scrollTop -= box.top - row.top;
+    else if (row.bottom > box.bottom) options.scrollTop += row.bottom - box.bottom;
   }
 
   function renderSummary() {
@@ -3662,6 +3674,7 @@
       state[p.query] = '';
       $(p.search).value = '';
       renderPicker(name);
+      revealSelectedOption(name);
       $(p.search).focus();
     }
   }

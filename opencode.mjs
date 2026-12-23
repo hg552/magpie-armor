@@ -1556,6 +1556,20 @@ export default async function ArmorPlugin(_input, options = {}) {
     } catch { }
   };
   SERVICE_HOOKS.clearRewrites = clearRewrites;
+  // 页面选择器要能看到插件自己发现的 Armor 模型别名（含我们自建的 opendesign 模型）。
+  // Magpie /v1/models 每个供应商默认只暴露前 24 个模型，超出的别名不会出现在目录里，
+  // 所以这里把当前目录里的别名单独交给页面服务合并，标签沿用带原始供应商的显示名。
+  SERVICE_HOOKS.armorCatalog = async () => {
+    if (!lastCatalog) {
+      try { await refreshCatalog(); } catch { }
+    }
+    const source = lastCatalog
+      || Object.fromEntries([...modelMeta].filter(([id]) => !id.includes("/")));
+    return Object.entries(source).map(([bare, meta]) => ({
+      bare,
+      label: String(meta?.name || bare),
+    }));
+  };
   // 日志和缓存都可能含完整用户提示词：只给当前用户读写，并限制日志体积。
   try { if (existsSync(REWRITER_LOG)) chmodSync(REWRITER_LOG, 0o600); } catch { }
   try { if (existsSync(REWRITER_CACHE)) chmodSync(REWRITER_CACHE, 0o600); } catch { }

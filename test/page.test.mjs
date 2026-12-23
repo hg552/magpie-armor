@@ -73,6 +73,82 @@ test('settings and activity stay independent of the model catalog', async t => {
   assert.equal(calls, 0);
 });
 
+test('catalog keeps plugin armor aliases that /v1/models drops beyond the exposure cap', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'armor-own-catalog-'));
+  const request = globalThis.fetch;
+  let hookCalls = 0;
+  t.mock.method(globalThis, 'fetch', () => Response.json({ data: [
+    { id: 'armor/agy-app-a', display_name: 'A · Armor' },
+    { id: 'opendesign/deepseek-v4.1-flash-1214', display_name: 'DeepSeek V4.1 Flash 1214' },
+  ] }));
+  // 模拟插件自己发现的 Armor 别名：24 个之外的自建 opendesign 模型。
+  const hooks = {
+    armorCatalog: async () => {
+      hookCalls += 1;
+      return [
+        { bare: 'agy-app-a', label: '重复别名' },
+        { bare: 'opendesign-deepseek-v4.1-flash', label: 'OpenDesign · DeepSeek V4.1 Flash' },
+        { bare: 'opendesign-deepseek-v4.1-flash-1214', label: 'OpenDesign · DeepSeek V4.1 Flash 1214' },
+        { bare: 'opendesign-deepseek-v4.1-flash-1214', label: '重复条目' },
+        { bare: '  ', label: '无效条目' },
+      ];
+    },
+  };
+  const server = startArmorService({ home, port: 0, providerId: 'armor', gatewayURL: 'http://127.0.0.1:3425/v1', hooks });
+  server.ref();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  if (!server.listening) await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}/armor/`;
+  const catalog = await (await request(base + 'models?view=catalog')).json();
+  const ids = catalog.models.map(m => m.id);
+  assert.equal(ids.includes('armor/opendesign-deepseek-v4.1-flash'), true);
+  assert.equal(ids.includes('armor/opendesign-deepseek-v4.1-flash-1214'), true);
+  assert.equal(ids.includes('opendesign/deepseek-v4.1-flash-1214'), true, 'raw upstream row stays');
+  assert.equal(ids.filter(id => id === 'armor/agy-app-a').length, 1, 'gateway row wins over duplicate alias');
+  assert.equal(catalog.models.filter(m => m.id === 'armor/opendesign-deepseek-v4.1-flash-1214').length, 1);
+  const added = catalog.models.find(m => m.id === 'armor/opendesign-deepseek-v4.1-flash-1214');
+  assert.deepEqual(added, {
+    id: 'armor/opendesign-deepseek-v4.1-flash-1214',
+    label: 'OpenDesign · DeepSeek V4.1 Flash 1214',
+    armor: true,
+    bare: 'opendesign-deepseek-v4.1-flash-1214',
+  });
+  // 生效模型（targets）也要能选到这些别名，配置里按裸 ID 保存。
+  assert.equal(catalog.targets.some(t => t.id === 'opendesign-deepseek-v4.1-flash-1214'), true);
+  // 改写模型 / AI 审核模型可以保存成自建的 Armor 别名。
+  const res = await request(base + 'config?view=config', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rewriterModel: added.id, rewriteReviewModel: added.id }),
+  });
+  assert.equal(res.status, 200);
+  const saved = await res.json();
+  assert.equal(saved.config.rewriterModel, added.id);
+  assert.equal(saved.config.rewriteReviewModel, added.id);
+  assert.equal(hookCalls, 1, 'catalog load asks the plugin once');
+});
+
+test('catalog still loads when the plugin armor alias hook fails', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'armor-own-catalog-fail-'));
+  const request = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', () => Response.json({ data: [{ id: 'armor/a', display_name: 'A' }] }));
+  const server = startArmorService({
+    home, port: 0, providerId: 'armor', gatewayURL: 'http://127.0.0.1:3425/v1',
+    hooks: { armorCatalog: async () => { throw new Error('plugin catalog unavailable'); } },
+  });
+  server.ref();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  if (!server.listening) await once(server, 'listening');
+  const catalog = await (await request(`http://127.0.0.1:${server.address().port}/armor/models?view=catalog`)).json();
+  assert.deepEqual(catalog.models.map(m => m.id), ['armor/a']);
+  assert.equal(catalog.stale, false);
+});
+
 test('settings page exposes the best-of-N toggle', () => {
   const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
   assert.match(html, /id="bestOfNToggle"/);
@@ -86,6 +162,9 @@ test('settings page exposes the rewrite AI review toggle and review model picker
   }
   assert.match(html, /toggleSetting\('rewriteReview'\)/);
   assert.match(html, /queueSave\(\{ rewriteReviewModel:/);
+  // 分组显示数量，打开时把当前保存的模型滚进可视区，自建/原始模型不被长列表挡住。
+  assert.match(html, /label \+ ' · ' \+ items\.length/);
+  assert.match(html, /revealSelectedOption\(name\)/);
 });
 
 test('models page explains the Magpie 24-model exposure cap and command', () => {
